@@ -3,6 +3,8 @@ import {
   setAuthToken,
   apiLogin,
   apiRegister,
+  apiGetMe,
+  apiUpdateProfile,
   initApiConfig,
   setAuthExpiredListener,
 } from "../services/api";
@@ -10,6 +12,7 @@ import {
   saveUserSession,
   loadUserSession,
   clearUserSession,
+  clearAllLocalData,
 } from "../services/localDB";
 
 const AuthContext = createContext(null);
@@ -20,7 +23,7 @@ export const AuthProvider = ({ children }) => {
 
   const logout = useCallback(async () => {
     setAuthToken(null);
-    await clearUserSession();
+    await clearAllLocalData(); // wipe all local data so new account starts clean
     setUser(null);
   }, []);
 
@@ -54,6 +57,8 @@ export const AuthProvider = ({ children }) => {
   const login = async (email, password) => {
     const res = await apiLogin(email, password);
     const userData = res.data;
+    // Wipe local cache so fresh account doesn't see old account data
+    await clearAllLocalData();
     setAuthToken(userData.token);
     await saveUserSession(userData);
     setUser(userData);
@@ -63,6 +68,8 @@ export const AuthProvider = ({ children }) => {
   const register = async (name, email, password) => {
     const res = await apiRegister(name, email, password);
     const userData = res.data;
+    // Wipe local cache so new account has clean slate
+    await clearAllLocalData();
     setAuthToken(userData.token);
     await saveUserSession(userData);
     setUser(userData);
@@ -71,6 +78,18 @@ export const AuthProvider = ({ children }) => {
 
   const updateUserBudgets = (budgets) => {
     setUser((prev) => ({ ...prev, budgets }));
+  };
+
+  const updateUserProfile = async (updates) => {
+    try {
+      await apiUpdateProfile(updates);
+    } catch (e) {
+      console.log("apiUpdateProfile sync error (offline or server):", e?.message || e);
+    }
+    const updatedUser = { ...user, ...updates };
+    setUser(updatedUser);
+    await saveUserSession(updatedUser);
+    return updatedUser;
   };
 
   return (
@@ -83,6 +102,7 @@ export const AuthProvider = ({ children }) => {
         register,
         logout,
         updateUserBudgets,
+        updateUserProfile,
       }}
     >
       {children}

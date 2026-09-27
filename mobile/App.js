@@ -5,11 +5,13 @@ import {
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import {
-  View, Text, Animated, StyleSheet, Platform, Image, Easing,
+  View, Text, Animated, StyleSheet, Platform, Easing,
+  PermissionsAndroid, Alert,
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { AuthProvider, useAuth } from "./src/context/AuthContext";
 import { initDB } from "./src/services/localDB";
@@ -27,6 +29,24 @@ import { Colors, FontSize, FontWeight, Radius } from "./src/constants/theme";
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
+
+// ── Request SMS permissions on first launch ────────────────────────────────────
+const requestFirstLaunchPermissions = async () => {
+  if (Platform.OS !== "android") return;
+  try {
+    const receiveGranted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS);
+    const readGranted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
+    if (receiveGranted && readGranted) return;
+
+    await PermissionsAndroid.requestMultiple([
+      PermissionsAndroid.PERMISSIONS.RECEIVE_SMS,
+      PermissionsAndroid.PERMISSIONS.READ_SMS,
+    ]);
+  } catch (e) {
+    console.log("Permission request error:", e);
+  }
+};
+
 
 // ── Animated Branded Splash Screen (Matches Preview Card Layout) ──────────────
 function SplashScreen({ isReady, onFinish }) {
@@ -374,6 +394,7 @@ function AppContent() {
   const [splashFinished, setSplashFinished] = useState(false);
 
   useEffect(() => {
+    requestFirstLaunchPermissions();
     initDB()
       .then(() => setDbReady(true))
       .catch((e) => {
@@ -381,6 +402,7 @@ function AppContent() {
         setDbReady(true);
       });
   }, []);
+
 
   const appReady = dbReady && !authLoading;
 

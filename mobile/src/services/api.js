@@ -101,6 +101,9 @@ export const apiGetMe = () => api.get("/api/auth/me");
 export const apiUpdateBudgets = (budgets) =>
   api.put("/api/auth/budgets", budgets);
 
+export const apiUpdateProfile = (profileData) =>
+  api.put("/api/auth/profile", profileData);
+
 // ─── Transactions Endpoints ──────────────────────────────────────────
 export const apiSyncTransactions = (transactions) =>
   api.post("/api/transactions/sync", { transactions });

@@ -271,7 +271,7 @@ export default function DashboardScreen({ navigation }) {
             {/* Top row: Pill badge */}
             <View style={styles.heroTopRow}>
               <View style={styles.heroBadge}>
-                <Text style={styles.heroBadgeText}>TOTAL BALANCE</Text>
+                <Text style={styles.heroBadgeText}>MONTH SPENT</Text>
               </View>
               <View style={styles.heroActiveDot} />
             </View>
@@ -285,9 +285,7 @@ export default function DashboardScreen({ navigation }) {
                 adjustsFontSizeToFit
                 minimumFontScale={0.65}
               >
-                {totalBalance >= 0
-                  ? totalBalance.toLocaleString('en-IN')
-                  : `-${Math.abs(totalBalance).toLocaleString('en-IN')}`}
+                {totalSpent.toLocaleString('en-IN')}
               </Text>
             </View>
 
@@ -312,8 +310,9 @@ export default function DashboardScreen({ navigation }) {
                 <View>
                   <Text style={styles.chipMetaLabel}>Spent</Text>
                   <Text style={styles.chipSpentText} numberOfLines={1}>
-                    -₹{totalSpent.toLocaleString('en-IN')}
+                    ₹{totalSpent.toLocaleString('en-IN')}
                   </Text>
+
                 </View>
               </View>
             </View>

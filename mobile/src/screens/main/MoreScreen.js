@@ -23,6 +23,7 @@ import { apiUpdateBudgets, getCurrentBaseUrl } from "../../services/api";
 import { getAutomaticDetectionHealth } from "../../services/smsService";
 import { getSyncState, subscribeToSyncState, syncNow } from "../../services/syncQueue";
 import ApiConfigModal from "./ApiConfigModal";
+import EditProfileModal from "./EditProfileModal";
 
 // ── Design tokens ────────────────────────────────────────────────────────────
 const C = {
@@ -102,6 +103,7 @@ export default function MoreScreen({ navigation }) {
   const [syncState, setSyncState] = useState(getSyncState());
   const [detectionHealth, setDetectionHealth] = useState(null);
   const [apiModalVisible, setApiModalVisible] = useState(false);
+  const [editProfileVisible, setEditProfileVisible] = useState(false);
 
   // Custom rules
   const [rules, setRules] = useState([]);
@@ -227,7 +229,11 @@ export default function MoreScreen({ navigation }) {
       </View>
 
       {/* ── Profile Card ───────────────────────────────────────────────────── */}
-      <View style={styles.profileCard}>
+      <TouchableOpacity
+        style={styles.profileCard}
+        onPress={() => setEditProfileVisible(true)}
+        activeOpacity={0.85}
+      >
         <View style={styles.avatarCircle}>
           <Text style={styles.avatarLetter}>
             {user?.name ? user.name.charAt(0).toUpperCase() : "U"}
@@ -241,10 +247,10 @@ export default function MoreScreen({ navigation }) {
             {user?.email || "user@example.com"}
           </Text>
         </View>
-        <TouchableOpacity style={styles.editBadge} activeOpacity={0.7}>
+        <View style={styles.editBadge}>
           <Feather name="edit-2" size={14} color={C.blue} />
-        </TouchableOpacity>
-      </View>
+        </View>
+      </TouchableOpacity>
 
       {/* ── Core Features ──────────────────────────────────────────────────── */}
       <SectionLabel title="CORE FEATURES" />
@@ -528,10 +534,14 @@ export default function MoreScreen({ navigation }) {
       {/* ── Version info ───────────────────────────────────────────────────── */}
       <Text style={styles.versionText}>RupeePulse · v1.0.0 (build 1)</Text>
 
-      {/* ── API Config Modal ───────────────────────────────────────────────── */}
+      {/* ── Modals ────────────────────────────────────────────────────────── */}
       <ApiConfigModal
         visible={apiModalVisible}
         onClose={() => setApiModalVisible(false)}
+      />
+      <EditProfileModal
+        visible={editProfileVisible}
+        onClose={() => setEditProfileVisible(false)}
       />
     </ScrollView>
   );

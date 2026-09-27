@@ -723,6 +723,25 @@ export const clearUserSession = async () => {
   } catch (_) {}
 };
 
+// Wipes all local user data on logout so a new login starts fresh
+export const clearAllLocalData = async () => {
+  const database = await ensureDBReady();
+  try {
+    await database.execAsync(`
+      DELETE FROM user_session;
+      DELETE FROM transactions;
+      DELETE FROM unrecognized_sms;
+      DELETE FROM detection_stats;
+      DELETE FROM fixed_expenses;
+      DELETE FROM splits;
+      INSERT OR IGNORE INTO detection_stats (id, auto_process_enabled) VALUES (1, 1);
+    `);
+  } catch (e) {
+    console.log("clearAllLocalData error:", e);
+  }
+};
+
+
 // ─── Fixed Expenses / EMIs ─────────────────────────────────────────────
 export const insertFixedExpense = async (expense) => {
   const database = await ensureDBReady();

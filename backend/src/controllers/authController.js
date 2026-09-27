@@ -105,4 +105,41 @@ const updateBudgets = async (req, res) => {
   }
 };
 
-module.exports = { register, login, getMe, updateBudgets };
+// @route   PUT /api/auth/profile
+
+// @desc    Update user profile details (name, email)
+// @access  Private
+const updateProfile = async (req, res) => {
+  try {
+    const { name, email } = req.body;
+    const user = await User.findById(req.user._id);
+
+    if (!user) {
+      return res.status(404).json({ message: "User not found" });
+    }
+
+    if (name) user.name = name.trim();
+    if (email && email.toLowerCase() !== user.email) {
+      const existing = await User.findOne({ email: email.toLowerCase() });
+      if (existing) {
+        return res.status(400).json({ message: "Email is already taken by another account" });
+      }
+      user.email = email.toLowerCase().trim();
+    }
+
+    await user.save();
+
+    res.json({
+      _id: user._id,
+      name: user.name,
+      email: user.email,
+      budgets: user.budgets,
+    });
+  } catch (error) {
+    console.error("updateProfile error:", error);
+    res.status(500).json({ message: "Failed to update profile" });
+  }
+};
+
+module.exports = { register, login, getMe, updateBudgets, updateProfile };
+

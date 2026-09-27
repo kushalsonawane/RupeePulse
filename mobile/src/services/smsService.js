@@ -1,4 +1,5 @@
-import { NativeModules, NativeEventEmitter, Platform } from "react-native";
+import { NativeModules, NativeEventEmitter, Platform, Linking } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { parseSms } from "../utils/smsParser";
 import { categorize } from "../utils/categorize";
 import {
@@ -217,6 +218,16 @@ export const getAutomaticDetectionHealth = async () => {
 
   const dbStats = await getDetectionStats();
 
+  let isAutoEnabled = nativeHealth.autoProcessEnabled;
+  try {
+    const stored = await AsyncStorage.getItem("@auto_process_enabled");
+    if (stored !== null) {
+      isAutoEnabled = stored === "true";
+    } else if (dbStats?.auto_process_enabled !== undefined && dbStats?.auto_process_enabled !== null) {
+      isAutoEnabled = Boolean(dbStats.auto_process_enabled);
+    }
+  } catch (_) {}
+
   return {
     ...nativeHealth,
     lastReceivedEvent: dbStats.last_received_event,
@@ -225,7 +236,7 @@ export const getAutomaticDetectionHealth = async () => {
     ignoredCount: dbStats.ignored_count,
     duplicateCount: dbStats.duplicate_count,
     pendingReviewCount: dbStats.pending_review_count,
-    autoProcessEnabled: nativeHealth.autoProcessEnabled,
+    autoProcessEnabled: isAutoEnabled,
   };
 };
 
@@ -233,8 +244,14 @@ export const getAutomaticDetectionHealth = async () => {
  * Toggle automatic detection setting
  */
 export const setAutomaticDetection = async (enabled) => {
+  try {
+    await AsyncStorage.setItem("@auto_process_enabled", enabled ? "true" : "false");
+  } catch (_) {}
+
   if (Platform.OS === "android" && SmsReceiverModule?.setAutomaticDetectionEnabled) {
-    await SmsReceiverModule.setAutomaticDetectionEnabled(enabled);
+    try {
+      await SmsReceiverModule.setAutomaticDetectionEnabled(enabled);
+    } catch (_) {}
   }
   await updateDetectionStats({ auto_process_enabled: enabled ? 1 : 0 });
 };
@@ -243,10 +260,22 @@ export const setAutomaticDetection = async (enabled) => {
  * Open Android system app settings
  */
 export const openAndroidSettings = async () => {
-  if (Platform.OS === "android" && SmsReceiverModule?.openAppSettings) {
-    await SmsReceiverModule.openAppSettings();
+  try {
+    if (Platform.OS === "android" && SmsReceiverModule?.openAppSettings) {
+      await SmsReceiverModule.openAppSettings();
+      return;
+    }
+  } catch (e) {
+    console.log("Native openAppSettings failed, falling back to Linking:", e);
+  }
+
+  try {
+    await Linking.openSettings();
+  } catch (e) {
+    console.log("Linking.openSettings error:", e);
   }
 };
+
 
 /**
  * Check SMS permissions

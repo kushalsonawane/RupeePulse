@@ -91,9 +91,10 @@ export default function DetectionHealthScreen({ navigation }) {
   };
 
   const handleToggleAutoProcess = async (value) => {
-    setAutoProcess(value);
+    setAutoProcess(value); // update UI immediately
     await setAutomaticDetection(value);
-    await loadHealth();
+    // Don't reload health here — the native module may return stale state
+    // causing the toggle to snap back. It will refresh on next focus.
   };
 
   const handleOpenSettings = async () => {

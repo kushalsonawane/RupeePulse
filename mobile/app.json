@@ -6,6 +6,11 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0D0E12"
+    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.rupeepulse.app"
@@ -13,10 +18,8 @@
     "android": {
       "package": "com.rupeepulse.app",
       "adaptiveIcon": {
-        "backgroundColor": "#0D0E12",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0D0E12"
       },
       "permissions": [
         "android.permission.RECEIVE_SMS",
