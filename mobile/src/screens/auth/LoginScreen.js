@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+﻿import React, { useState, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -12,33 +12,32 @@ import {
   StatusBar,
   Animated,
   Image,
-  Dimensions,
 } from "react-native";
 import { Colors, Spacing, Radius, FontSize, FontWeight } from "../../constants/theme";
 import { useAuth } from "../../context/AuthContext";
-
-const { height: SCREEN_H } = Dimensions.get("window");
+import { Feather } from "@expo/vector-icons";
 
 export default function LoginScreen({ navigation }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [focused, setFocused] = useState(null);
+  const [showPassword, setShowPassword] = useState(false);
   const { login } = useAuth();
 
-  const fadeIn = useRef(new Animated.Value(0)).current;
-  const slideUp = useRef(new Animated.Value(40)).current;
+  const fadeAnim = useRef(new Animated.Value(0)).current;
+  const slideAnim = useRef(new Animated.Value(24)).current;
 
   useEffect(() => {
     Animated.parallel([
-      Animated.timing(fadeIn, { toValue: 1, duration: 500, useNativeDriver: true }),
-      Animated.timing(slideUp, { toValue: 0, duration: 500, useNativeDriver: true }),
+      Animated.timing(fadeAnim, { toValue: 1, duration: 450, useNativeDriver: true }),
+      Animated.timing(slideAnim, { toValue: 0, duration: 450, useNativeDriver: true }),
     ]).start();
   }, []);
 
   const handleLogin = async () => {
     if (!email.trim() || !password.trim()) {
-      Alert.alert("Missing fields", "Please enter your email and password.");
+      Alert.alert("Missing fields", "Please fill in all fields.");
       return;
     }
     setLoading(true);
@@ -46,7 +45,7 @@ export default function LoginScreen({ navigation }) {
       await login(email.trim(), password);
     } catch (err) {
       const msg = err?.response?.data?.message || "Login failed. Please try again.";
-      Alert.alert("Login Error", msg);
+      Alert.alert("Error", msg);
     } finally {
       setLoading(false);
     }
@@ -54,192 +53,234 @@ export default function LoginScreen({ navigation }) {
 
   return (
     <KeyboardAvoidingView
-      style={styles.container}
+      style={styles.root}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <StatusBar barStyle="light-content" backgroundColor={Colors.bg} />
+      <StatusBar barStyle={Colors.statusBarStyle} backgroundColor={Colors.bg} />
 
-      <Animated.View style={[styles.inner, { opacity: fadeIn, transform: [{ translateY: slideUp }] }]}>
-
-        {/* ── Logo & Brand ─────────────────────────────── */}
-        <View style={styles.brandRow}>
-          <View style={styles.logoBox}>
+      <Animated.View
+        style={[
+          styles.inner,
+          { opacity: fadeAnim, transform: [{ translateY: slideAnim }] },
+        ]}
+      >
+        {/* Brand */}
+        <View style={styles.brand}>
+          <View style={styles.logoWrap}>
             <Image
               source={require("../../../assets/icon.png")}
-              style={styles.logoImg}
+              style={styles.logoImage}
               resizeMode="contain"
             />
           </View>
-          <View>
-            <Text style={styles.appName}>RupeePulse</Text>
-            <Text style={styles.appTagline}>Automated expense tracking</Text>
+          <Text style={styles.appName}>RupeePulse</Text>
+          <Text style={styles.tagline}>Your money, simplified.</Text>
+        </View>
+
+        {/* Form Card */}
+        <View style={styles.formCard}>
+          <Text style={styles.formHeading}>Sign in to your account</Text>
+
+          {/* Email */}
+          <View style={[styles.field, focused === "email" && styles.fieldFocused]}>
+            <Feather
+              name="mail"
+              size={16}
+              color={focused === "email" ? Colors.green : Colors.textMuted}
+              style={styles.fieldIcon}
+            />
+            <TextInput
+              style={styles.fieldInput}
+              placeholder="Email address"
+              placeholderTextColor={Colors.textMuted}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              value={email}
+              onChangeText={setEmail}
+              onFocus={() => setFocused("email")}
+              onBlur={() => setFocused(null)}
+            />
           </View>
-        </View>
 
-        {/* ── Divider ──────────────────────────────────── */}
-        <View style={styles.divider} />
+          {/* Password */}
+          <View style={[styles.field, focused === "password" && styles.fieldFocused]}>
+            <Feather
+              name="lock"
+              size={16}
+              color={focused === "password" ? Colors.green : Colors.textMuted}
+              style={styles.fieldIcon}
+            />
+            <TextInput
+              style={styles.fieldInput}
+              placeholder="Password"
+              placeholderTextColor={Colors.textMuted}
+              secureTextEntry={!showPassword}
+              value={password}
+              onChangeText={setPassword}
+              onFocus={() => setFocused("password")}
+              onBlur={() => setFocused(null)}
+            />
+            <TouchableOpacity
+              onPress={() => setShowPassword(!showPassword)}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
+              <Feather
+                name={showPassword ? "eye-off" : "eye"}
+                size={16}
+                color={Colors.textMuted}
+              />
+            </TouchableOpacity>
+          </View>
 
-        {/* ── Form ─────────────────────────────────────── */}
-        <Text style={styles.formTitle}>Sign in to your account</Text>
-
-        <View style={styles.fieldWrap}>
-          <Text style={styles.fieldLabel}>EMAIL ADDRESS</Text>
-          <TextInput
-            style={[styles.fieldInput, focused === "email" && styles.fieldInputFocused]}
-            placeholder="you@example.com"
-            placeholderTextColor={Colors.textMuted}
-            keyboardType="email-address"
-            autoCapitalize="none"
-            value={email}
-            onChangeText={setEmail}
-            onFocus={() => setFocused("email")}
-            onBlur={() => setFocused(null)}
-          />
-        </View>
-
-        <View style={styles.fieldWrap}>
-          <Text style={styles.fieldLabel}>PASSWORD</Text>
-          <TextInput
-            style={[styles.fieldInput, focused === "password" && styles.fieldInputFocused]}
-            placeholder="••••••••"
-            placeholderTextColor={Colors.textMuted}
-            secureTextEntry
-            value={password}
-            onChangeText={setPassword}
-            onFocus={() => setFocused("password")}
-            onBlur={() => setFocused(null)}
-          />
-        </View>
-
-        <TouchableOpacity
-          style={[styles.loginBtn, loading && { opacity: 0.65 }]}
-          onPress={handleLogin}
-          disabled={loading}
-          activeOpacity={0.85}
-        >
-          {loading
-            ? <ActivityIndicator color={Colors.textInverse} />
-            : <Text style={styles.loginBtnText}>Sign In</Text>
-          }
-        </TouchableOpacity>
-
-        <View style={styles.switchRow}>
-          <Text style={styles.switchText}>Don't have an account? </Text>
-          <TouchableOpacity onPress={() => navigation.navigate("Register")}>
-            <Text style={styles.switchLink}>Create one →</Text>
+          {/* Submit */}
+          <TouchableOpacity
+            style={[styles.submitBtn, loading && styles.submitBtnDisabled]}
+            onPress={handleLogin}
+            disabled={loading}
+            activeOpacity={0.85}
+          >
+            {loading ? (
+              <ActivityIndicator color={Colors.textInverse} size="small" />
+            ) : (
+              <Text style={styles.submitText}>Continue →</Text>
+            )}
           </TouchableOpacity>
         </View>
 
+        {/* Footer */}
+        <View style={styles.footer}>
+          <Text style={styles.footerText}>Don't have an account? </Text>
+          <TouchableOpacity onPress={() => navigation.navigate("Register")}>
+            <Text style={styles.footerLink}>Create one</Text>
+          </TouchableOpacity>
+        </View>
       </Animated.View>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  root: {
     flex: 1,
     backgroundColor: Colors.bg,
     justifyContent: "center",
-    paddingHorizontal: Spacing.lg,
   },
   inner: {
-    width: "100%",
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.xl,
   },
-  brandRow: {
-    flexDirection: "row",
+  brand: {
     alignItems: "center",
-    marginBottom: Spacing.lg,
-    gap: 14,
+    marginBottom: Spacing.xl,
   },
-  logoBox: {
-    width: 52,
-    height: 52,
-    borderRadius: Radius.md,
+  logoWrap: {
+    width: 72,
+    height: 72,
+    borderRadius: Radius.xl,
     backgroundColor: Colors.bgCard,
     borderWidth: 1,
-    borderColor: Colors.borderStrong,
+    borderColor: Colors.border,
     alignItems: "center",
     justifyContent: "center",
-    overflow: "hidden",
+    marginBottom: Spacing.md,
+    shadowColor: "#0F172A",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+    elevation: 3,
   },
-  logoImg: {
-    width: 44,
-    height: 44,
+  logoImage: {
+    width: 48,
+    height: 48,
+    borderRadius: Radius.md,
   },
   appName: {
-    fontSize: FontSize.xl,
+    fontSize: FontSize.xxl,
     color: Colors.textPrimary,
     fontWeight: FontWeight.bold,
-    letterSpacing: -0.5,
+    letterSpacing: -0.6,
   },
-  appTagline: {
-    fontSize: FontSize.xs,
-    color: Colors.textMuted,
-    marginTop: 2,
-    letterSpacing: 0.2,
+  tagline: {
+    fontSize: FontSize.sm,
+    color: Colors.textSecondary,
+    marginTop: 3,
   },
-  divider: {
-    height: 1,
-    backgroundColor: Colors.border,
-    marginBottom: Spacing.lg,
-  },
-  formTitle: {
-    fontSize: FontSize.lg,
-    color: Colors.textPrimary,
-    fontWeight: FontWeight.semibold,
-    marginBottom: Spacing.lg,
-    letterSpacing: -0.3,
-  },
-  fieldWrap: {
-    marginBottom: Spacing.md,
-  },
-  fieldLabel: {
-    fontSize: FontSize.xs,
-    color: Colors.textMuted,
-    fontWeight: FontWeight.bold,
-    letterSpacing: 1.2,
-    marginBottom: 6,
-  },
-  fieldInput: {
-    backgroundColor: Colors.bgInput,
+  formCard: {
+    backgroundColor: Colors.bgCard,
+    borderRadius: Radius.xl,
     borderWidth: 1,
     borderColor: Colors.border,
-    borderRadius: Radius.sm,
-    color: Colors.textPrimary,
+    padding: Spacing.lg,
+    shadowColor: "#0F172A",
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.06,
+    shadowRadius: 14,
+    elevation: 3,
+  },
+  formHeading: {
     fontSize: FontSize.md,
-    paddingHorizontal: Spacing.md,
-    paddingVertical: 13,
-  },
-  fieldInputFocused: {
-    borderColor: Colors.green,
-  },
-  loginBtn: {
-    backgroundColor: Colors.green,
-    borderRadius: Radius.sm,
-    paddingVertical: 15,
-    alignItems: "center",
-    marginTop: Spacing.sm,
+    color: Colors.textPrimary,
+    fontWeight: FontWeight.bold,
     marginBottom: Spacing.md,
   },
-  loginBtnText: {
-    color: Colors.textInverse,
-    fontSize: FontSize.md,
-    fontWeight: FontWeight.bold,
-    letterSpacing: 0.3,
+  field: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: Colors.bgInput,
+    borderRadius: Radius.md,
+    borderWidth: 1.5,
+    borderColor: Colors.border,
+    paddingHorizontal: Spacing.md,
+    height: 50,
+    marginBottom: Spacing.md,
   },
-  switchRow: {
+  fieldFocused: {
+    borderColor: Colors.green,
+    backgroundColor: Colors.bgCard,
+  },
+  fieldIcon: {
+    marginRight: Spacing.sm,
+  },
+  fieldInput: {
+    flex: 1,
+    color: Colors.textPrimary,
+    fontSize: FontSize.sm,
+  },
+  submitBtn: {
+    backgroundColor: Colors.green,
+    borderRadius: Radius.md,
+    height: 50,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: Spacing.xs,
+    shadowColor: Colors.green,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  submitBtnDisabled: {
+    opacity: 0.65,
+  },
+  submitText: {
+    color: Colors.textInverse,
+    fontSize: FontSize.sm,
+    fontWeight: FontWeight.bold,
+    letterSpacing: 0.2,
+  },
+  footer: {
     flexDirection: "row",
     justifyContent: "center",
     alignItems: "center",
-    marginTop: 4,
+    marginTop: Spacing.xl,
   },
-  switchText: {
-    color: Colors.textMuted,
+  footerText: {
+    color: Colors.textSecondary,
     fontSize: FontSize.sm,
   },
-  switchLink: {
+  footerLink: {
     color: Colors.green,
     fontSize: FontSize.sm,
-    fontWeight: FontWeight.semibold,
+    fontWeight: FontWeight.bold,
   },
 });

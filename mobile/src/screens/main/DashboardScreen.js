@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef } from "react";
+import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import {
   View,
   Text,
@@ -6,665 +6,1201 @@ import {
   ScrollView,
   TouchableOpacity,
   RefreshControl,
-  Alert,
+  Animated,
+  StatusBar,
   Platform,
-  TextInput,
-  Modal,
-} from "react-native";
-import { useFocusEffect } from "@react-navigation/native";
-import * as Clipboard from "expo-clipboard";
-import * as Network from "expo-network";
-import {
-  Colors, Spacing, Radius, FontSize, FontWeight, CategoryConfig,
-} from "../../constants/theme";
-import { useAuth } from "../../context/AuthContext";
-import { Feather } from "@expo/vector-icons";
-import TransactionCard from "../../components/TransactionCard";
+} from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import { Feather } from '@expo/vector-icons';
+import { Colors, Spacing, Radius, FontSize, FontWeight, CategoryConfig } from '../../constants/theme';
+import { useAuth } from '../../context/AuthContext';
 import {
   getTransactions,
   getMonthlySummaryLocal,
+  getTotalBalanceLocal,
+  getFixedExpenses,
+  markFixedExpensePaid,
   insertTransaction,
-  getUnsyncedTransactions,
-  markAsSynced,
-  getCustomRules,
-  insertCustomRule,
-} from "../../services/localDB";
-import { parseSms } from "../../utils/smsParser";
-import { categorize } from "../../utils/categorize";
-import { apiSyncTransactions } from "../../services/api";
+} from '../../services/localDB';
+import { getAutomaticDetectionHealth, initSmsService } from '../../services/smsService';
+import { getSyncState, subscribeToSyncState, syncNow } from '../../services/syncQueue';
+import TransactionCard from '../../components/TransactionCard';
+import QuickAddModal from '../../components/QuickAddModal';
+import TransactionDetailsModal from '../../components/TransactionDetailsModal';
+import PieChart from '../../components/PieChart';
 
 export default function DashboardScreen({ navigation }) {
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const [transactions, setTransactions] = useState([]);
   const [summary, setSummary] = useState({
-    food: 0, travel: 0, bills: 0, shopping: 0, entertainment: 0, others: 0,
+    food: 0,
+    travel: 0,
+    bills: 0,
+    shopping: 0,
+    entertainment: 0,
+    others: 0,
   });
   const [totalSpent, setTotalSpent] = useState(0);
+  const [totalIncome, setTotalIncome] = useState(0);
+  const [totalBalance, setTotalBalance] = useState(0);
+  const [upcomingBills, setUpcomingBills] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
-  const [syncStatus, setSyncStatus] = useState("idle");
-  const [clipboardBanner, setClipboardBanner] = useState(null);
-  const [clipboardCategory, setClipboardCategory] = useState("others");
-  const [clipboardRemember, setClipboardRemember] = useState(false);
-  const lastClipboardText = useRef(""); // Track already-processed SMS to avoid re-showing
+  const [syncState, setSyncState] = useState(getSyncState());
+  const [detectionHealth, setDetectionHealth] = useState(null);
+  const [selectedChartCat, setSelectedChartCat] = useState(null);
 
-  const [modalVisible, setModalVisible] = useState(false);
-  const [manualAmount, setManualAmount] = useState("");
-  const [manualMerchant, setManualMerchant] = useState("");
-  const [manualCategory, setManualCategory] = useState("bills");
-  const [manualType, setManualType] = useState("debit");
-  const [manualNote, setManualNote] = useState("");
+  // Modals
+  const [quickAddVisible, setQuickAddVisible] = useState(false);
+  const [selectedTxn, setSelectedTxn] = useState(null);
+
+  const fadeAnim = useRef(new Animated.Value(0)).current;
 
   const now = new Date();
   const currentMonth = now.getMonth() + 1;
   const currentYear = now.getFullYear();
+  const daysInCurrentMonth = new Date(currentYear, currentMonth, 0).getDate();
+  const daysRemaining = Math.max(1, daysInCurrentMonth - now.getDate());
+
+  const dateGreeting = now.toLocaleDateString('en-IN', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  });
+
+  const getGreetingTime = () => {
+    const hours = now.getHours();
+    if (hours < 12) return 'Good morning';
+    if (hours < 17) return 'Good afternoon';
+    return 'Good evening';
+  };
 
   const loadData = useCallback(async () => {
     try {
-      const txns = await getTransactions({ month: currentMonth, year: currentYear, limit: 15 });
+      const [txns, monthly, balance, bills, health] = await Promise.all([
+        getTransactions({ limit: 10 }),
+        getMonthlySummaryLocal(currentMonth, currentYear),
+        getTotalBalanceLocal(),
+        getFixedExpenses(),
+        getAutomaticDetectionHealth(),
+      ]);
+
       setTransactions(txns);
-      const { summary: s, totalSpent: t } = await getMonthlySummaryLocal(currentMonth, currentYear);
-      setSummary(s);
-      setTotalSpent(t);
+      setSummary(monthly.summary);
+      setTotalSpent(monthly.totalSpent);
+      setTotalIncome(monthly.totalIncome);
+      setTotalBalance(balance);
+      setDetectionHealth(health);
+
+      // Filter upcoming bills due in next 7 days
+      const currentMonthStr = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
+      const todayDay = now.getDate();
+      const upcoming = bills.filter((b) => {
+        if (b.last_paid_month === currentMonthStr) return false;
+        const diff = b.due_date - todayDay;
+        return diff >= -2 && diff <= 7;
+      });
+      setUpcomingBills(upcoming);
     } catch (e) {
-      console.log("Load data error:", e);
+      console.log('Dashboard load error:', e);
     }
-  }, []);
-
-  const checkClipboard = useCallback(async () => {
-    try {
-      const text = await Clipboard.getStringAsync();
-      if (!text || text.length < 10) return;
-      // Skip if we already processed this exact clipboard text
-      if (text === lastClipboardText.current) return;
-      const parsed = parseSms(text);
-      if (parsed && parsed.amount) {
-        const rules = await getCustomRules();
-        const category = categorize(parsed.merchant, parsed.rawSms, rules);
-        lastClipboardText.current = text; // Mark as seen
-        setClipboardCategory(category || "others"); // Pre-select detected category
-        setClipboardRemember(false);
-        setClipboardBanner({ ...parsed, category });
-      }
-    } catch (_) {}
-  }, []);
-
-  const syncToCloud = useCallback(async () => {
-    try {
-      const net = await Network.getNetworkStateAsync();
-      if (!net.isConnected) { setSyncStatus("offline"); return; }
-      const unsync = await getUnsyncedTransactions();
-      if (!unsync.length) { setSyncStatus("synced"); return; }
-      await apiSyncTransactions(unsync);
-      for (const t of unsync) await markAsSynced(t.local_id);
-      setSyncStatus("synced");
-    } catch (_) { setSyncStatus("offline"); }
-  }, []);
+  }, [currentMonth, currentYear]);
 
   useEffect(() => {
     loadData();
-    checkClipboard();
-    syncToCloud();
-  }, []);
+    const unsubscribeSync = subscribeToSyncState((state) => {
+      setSyncState(state);
+    });
+    const cleanupSms = initSmsService();
 
-  // Re-check clipboard every time user navigates back to this screen
+    Animated.timing(fadeAnim, { toValue: 1, duration: 350, useNativeDriver: true }).start();
+
+    return () => {
+      unsubscribeSync();
+      if (cleanupSms) cleanupSms();
+    };
+  }, [loadData]);
+
   useFocusEffect(
     useCallback(() => {
-      checkClipboard();
-    }, [checkClipboard])
+      loadData();
+    }, [loadData])
   );
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     await loadData();
-    await checkClipboard();
-    await syncToCloud();
+    await syncNow();
     setRefreshing(false);
-  }, []);
+  }, [loadData]);
 
-  const logClipboardTransaction = async () => {
-    if (!clipboardBanner) return;
-    const finalCategory = clipboardCategory;
+  const handlePayBill = async (bill) => {
     try {
+      const currentMonthStr = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
       await insertTransaction({
-        amount: clipboardBanner.amount,
-        type: clipboardBanner.type,
-        merchant: clipboardBanner.merchant || "Unknown",
-        bank: clipboardBanner.bank || "Bank",
-        category: finalCategory,
-        note: "",
+        amount: bill.amount,
+        type: 'bill_payment',
+        merchant: bill.name,
+        bank: 'Bill Payment',
+        category: bill.category || 'bills',
+        source: 'bill',
+        note: `Paid ${bill.name} for ${currentMonthStr}`,
+        transactionDate: new Date().toISOString(),
       });
-      // Save custom rule if user asked to remember
-      if (clipboardRemember && clipboardBanner.merchant && clipboardBanner.merchant !== "Unknown") {
-        try {
-          await insertCustomRule(clipboardBanner.merchant.split(" ")[0], finalCategory);
-        } catch (_) {}
-      }
-      await Clipboard.setStringAsync("");
-      setClipboardBanner(null);
+      await markFixedExpensePaid(bill.id, currentMonthStr);
       await loadData();
-      await syncToCloud();
-    } catch (_) {}
+      syncNow().catch(() => {});
+    } catch (e) {
+      console.log('Pay bill error:', e);
+    }
   };
 
-  const handleSaveManualTransaction = async () => {
-    const amt = parseFloat(manualAmount);
-    if (!amt || amt <= 0) { Alert.alert("Invalid amount"); return; }
-    try {
-      await insertTransaction({
-        amount: amt,
-        type: manualType,
-        merchant: manualMerchant.trim() || "Manual",
-        bank: "Manual Log",
-        category: manualCategory,
-        note: manualNote.trim(),
+  // Budget calculations
+  const totalBudget = user?.budgets
+    ? Object.values(user.budgets).reduce((a, b) => a + Number(b), 0)
+    : 24000;
+  const budgetRatio = Math.min(Math.round((totalSpent / (totalBudget || 1)) * 100), 100);
+  const remainingBudget = totalBudget - totalSpent;
+  const isOverBudget = remainingBudget < 0;
+  const dailyBurn = remainingBudget > 0 ? Math.round(remainingBudget / daysRemaining) : 0;
+
+  const budgetColor =
+    budgetRatio >= 100 ? Colors.red : budgetRatio >= 80 ? Colors.amber : Colors.green;
+
+  // Chart data for PieChart
+  const chartData = useMemo(() => {
+    return Object.entries(summary)
+      .filter(([, v]) => Number(v) > 0)
+      .map(([cat, val]) => {
+        const cfg = CategoryConfig[cat] || CategoryConfig.others;
+        return {
+          category: cat,
+          value: Number(val),
+          color: cfg.color,
+          label: cfg.label,
+          emoji: cfg.emoji,
+        };
       });
-      setManualAmount(""); setManualMerchant(""); setManualCategory("bills");
-      setManualType("debit"); setManualNote("");
-      setModalVisible(false);
-      Alert.alert("Saved", "Transaction logged.");
-      await loadData(); await syncToCloud();
-    } catch (_) { Alert.alert("Error", "Could not log transaction."); }
-  };
+  }, [summary]);
 
-  const totalBudget = user?.budgets ? Object.values(user.budgets).reduce((a, b) => a + b, 0) : 20000;
-  const pct = Math.min((totalSpent / totalBudget) * 100, 100);
-  const monthName = now.toLocaleString("en-IN", { month: "long" });
-  const remaining = totalBudget - totalSpent;
+  const userInitial = user?.name ? user.name.trim().charAt(0).toUpperCase() : 'U';
+  const firstName = user?.name ? user.name.trim().split(' ')[0] : 'There';
+
+  // Sync pill helpers
+  const syncColor =
+    syncState.status === 'synced'
+      ? Colors.green
+      : syncState.status === 'offline'
+      ? Colors.textMuted
+      : Colors.amber;
+  const syncBorderColor =
+    syncState.status === 'synced'
+      ? Colors.greenBorder
+      : syncState.status === 'offline'
+      ? Colors.border
+      : 'rgba(251,199,31,0.3)';
+  const syncBgColor =
+    syncState.status === 'synced'
+      ? Colors.greenDim
+      : syncState.status === 'offline'
+      ? Colors.bgCardAlt
+      : Colors.amberDim;
+  const syncIcon =
+    syncState.status === 'synced'
+      ? 'check-circle'
+      : syncState.status === 'offline'
+      ? 'cloud-off'
+      : 'refresh-cw';
+  const syncLabel =
+    syncState.status === 'synced'
+      ? 'Synced'
+      : syncState.status === 'offline'
+      ? 'Offline'
+      : 'Syncing';
+
+  const isRadarHealthy = detectionHealth?.permissionsGranted && detectionHealth?.autoProcessEnabled;
+  const radarColor = isRadarHealthy ? Colors.green : Colors.amber;
+  const radarBgColor = isRadarHealthy ? Colors.greenDim : Colors.amberDim;
+  const radarBorderColor = isRadarHealthy ? Colors.greenBorder : 'rgba(251,199,31,0.3)';
 
   return (
     <View style={styles.root}>
+      <StatusBar barStyle="dark-content" backgroundColor={Colors.bg} />
+
       <ScrollView
         style={styles.container}
         contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.green} />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />
         }
       >
-        {/* ── Header ──────────────────────────────────── */}
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.greeting}>Hi, {user?.name?.split(" ")[0]} 👋</Text>
-            <Text style={styles.greetingSub}>{monthName} {currentYear}</Text>
-          </View>
-          <View style={styles.headerRight}>
-            {syncStatus === "synced" && (
-              <View style={styles.syncBadge}>
-                <View style={styles.syncDot} />
-                <Text style={styles.syncBadgeText}>live</Text>
+        <Animated.View style={{ opacity: fadeAnim }}>
+
+          {/* ─── [1] HEADER ROW ─── */}
+          <View style={styles.headerRow}>
+            {/* Avatar + Greeting */}
+            <View style={styles.headerLeft}>
+              <View style={styles.avatarCircle}>
+                <Text style={styles.avatarInitial}>{userInitial}</Text>
               </View>
-            )}
-            <TouchableOpacity onPress={() => navigation.navigate("Settings")} style={styles.avatarBtn}>
-              <Text style={styles.avatarText}>{user?.name?.charAt(0).toUpperCase()}</Text>
+              <View style={styles.greetingStack}>
+                <Text style={styles.greetingName} numberOfLines={1}>
+                  {getGreetingTime()}, {firstName}
+                </Text>
+                <Text style={styles.greetingDate} numberOfLines={1}>
+                  {dateGreeting}
+                </Text>
+              </View>
+            </View>
+
+            {/* Sync Pill */}
+            <TouchableOpacity
+              style={[styles.syncPill, { backgroundColor: syncBgColor, borderColor: syncBorderColor }]}
+              onPress={() => syncNow()}
+              activeOpacity={0.75}
+            >
+              <Feather name={syncIcon} size={11} color={syncColor} style={styles.syncIcon} />
+              <Text style={[styles.syncPillText, { color: syncColor }]} numberOfLines={1}>
+                {syncLabel}
+              </Text>
             </TouchableOpacity>
           </View>
-        </View>
 
-        {clipboardBanner && (() => {
-          const isUnknown = clipboardBanner.category === "others";
-          return (
-            <View style={styles.clipBanner}>
-              {/* Top row — amount + dismiss */}
-              <View style={styles.clipTopRow}>
-                <View style={styles.clipLeft}>
-                  <Feather name="clipboard" size={14} color={Colors.green} />
-                  <View style={{ marginLeft: 10 }}>
-                    <Text style={styles.clipLabel}>Detected in clipboard</Text>
-                    <Text style={styles.clipAmt}>
-                      {clipboardBanner.type === "debit" ? "-" : "+"}₹
-                      {clipboardBanner.amount?.toLocaleString("en-IN")}
-                      {clipboardBanner.merchant && clipboardBanner.merchant !== "Unknown"
-                        ? "  ·  " + clipboardBanner.merchant
-                        : ""}
-                    </Text>
-                  </View>
-                </View>
-                <TouchableOpacity onPress={() => {
-                  setClipboardBanner(null);
-                  lastClipboardText.current = ""; // Allow fresh detection next time
-                }} style={{ padding: 4 }}>
-                  <Feather name="x" size={14} color={Colors.textMuted} />
-                </TouchableOpacity>
+          {/* ─── [2] MIDDLE FINTECH HERO BALANCE CARD ─── */}
+          <View style={styles.heroCard}>
+            {/* Top row: Pill badge */}
+            <View style={styles.heroTopRow}>
+              <View style={styles.heroBadge}>
+                <Text style={styles.heroBadgeText}>TOTAL BALANCE</Text>
               </View>
-
-              {/* If unknown merchant — show category picker */}
-              {isUnknown && (
-                <View style={styles.clipExpandedSection}>
-                  <Text style={styles.clipHint}>
-                    Unknown merchant — pick a category:
-                  </Text>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.clipCatRow}>
-                    {Object.entries(CategoryConfig).map(([key, config]) => (
-                      <TouchableOpacity
-                        key={key}
-                        style={[
-                          styles.clipCatChip,
-                          clipboardCategory === key && { backgroundColor: config.bg, borderColor: config.color },
-                        ]}
-                        onPress={() => setClipboardCategory(key)}
-                      >
-                        <Feather
-                          name={config.icon}
-                          size={12}
-                          color={clipboardCategory === key ? config.color : Colors.textMuted}
-                          style={{ marginRight: 4 }}
-                        />
-                        <Text style={[
-                          styles.clipCatText,
-                          clipboardCategory === key && { color: config.color, fontWeight: FontWeight.semibold },
-                        ]}>
-                          {config.label.split(" ")[0]}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </ScrollView>
-
-                  {/* Remember toggle */}
-                  <TouchableOpacity
-                    style={styles.clipRememberRow}
-                    onPress={() => setClipboardRemember(v => !v)}
-                    activeOpacity={0.7}
-                  >
-                    <View style={[styles.clipCheckbox, clipboardRemember && styles.clipCheckboxOn]}>
-                      {clipboardRemember && <Feather name="check" size={10} color={Colors.textInverse} />}
-                    </View>
-                    <Text style={styles.clipRememberText}>
-                      Remember "{clipboardBanner.merchant?.split(" ")[0]}" as {CategoryConfig[clipboardCategory]?.label}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-
-              {/* Log button */}
-              <TouchableOpacity onPress={logClipboardTransaction} style={styles.clipLogBtn}>
-                <Text style={styles.clipLogText}>
-                  Log as {CategoryConfig[clipboardCategory]?.label || "Others"}
-                </Text>
-              </TouchableOpacity>
+              <View style={styles.heroActiveDot} />
             </View>
-          );
-        })()}
 
-        {/* ── Budget Overview Card ─────────────────────── */}
-        <View style={styles.heroCard}>
-          <View style={styles.heroTop}>
-            <View>
-              <Text style={styles.heroLabel}>TOTAL SPENT</Text>
-              <Text style={styles.heroAmount}>
-                ₹{totalSpent.toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+            {/* Main Balance Display */}
+            <View style={styles.heroBalanceRow}>
+              <Text style={styles.heroCurrencySuper}>₹</Text>
+              <Text
+                style={styles.heroBalanceNumber}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.65}
+              >
+                {totalBalance >= 0
+                  ? totalBalance.toLocaleString('en-IN')
+                  : `-${Math.abs(totalBalance).toLocaleString('en-IN')}`}
               </Text>
             </View>
-            <View style={styles.heroRightCol}>
-              <Text style={styles.heroBudgetLabel}>BUDGET</Text>
-              <Text style={styles.heroBudgetAmt}>₹{totalBudget.toLocaleString("en-IN")}</Text>
+
+            {/* Income / Spent translucent chips */}
+            <View style={styles.heroChipsRow}>
+              <View style={styles.chipIncome}>
+                <View style={styles.chipIconBoxIncome}>
+                  <Feather name="arrow-up-right" size={12} color="#FFFFFF" />
+                </View>
+                <View>
+                  <Text style={styles.chipMetaLabel}>Income</Text>
+                  <Text style={styles.chipIncomeText} numberOfLines={1}>
+                    +₹{totalIncome.toLocaleString('en-IN')}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.chipSpent}>
+                <View style={styles.chipIconBoxSpent}>
+                  <Feather name="arrow-down-left" size={12} color="#FFFFFF" />
+                </View>
+                <View>
+                  <Text style={styles.chipMetaLabel}>Spent</Text>
+                  <Text style={styles.chipSpentText} numberOfLines={1}>
+                    -₹{totalSpent.toLocaleString('en-IN')}
+                  </Text>
+                </View>
+              </View>
             </View>
           </View>
 
-          {/* Progress bar */}
-          <View style={styles.trackBg}>
-            <View
-              style={[
-                styles.trackFill,
-                {
-                  width: `${pct}%`,
-                  backgroundColor: pct >= 100 ? Colors.red : pct >= 80 ? Colors.amber : Colors.green,
-                },
-              ]}
-            />
-          </View>
-
-          <View style={styles.heroFooter}>
-            <Text style={styles.heroRemaining}>
-              {remaining >= 0
-                ? `₹${remaining.toLocaleString("en-IN")} remaining`
-                : `₹${Math.abs(remaining).toLocaleString("en-IN")} over budget`}
-            </Text>
-            <Text style={[
-              styles.heroPct,
-              { color: pct >= 100 ? Colors.red : pct >= 80 ? Colors.amber : Colors.green }
-            ]}>
-              {pct.toFixed(1)}%
-            </Text>
-          </View>
-        </View>
-
-        {/* ── Category Breakdown Table ─────────────────── */}
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Category Breakdown</Text>
-          <Text style={styles.sectionSub}>{monthName}</Text>
-        </View>
-        <View style={styles.categoryTable}>
-          {Object.entries(CategoryConfig).map(([key, config], index) => {
-            const spent = summary[key] || 0;
-            const budget = user?.budgets?.[key] || 1;
-            const catPct = Math.min((spent / budget) * 100, 100);
-            const isLast = index === Object.keys(CategoryConfig).length - 1;
-            return (
-              <View key={key} style={[styles.categoryRow, !isLast && styles.categoryRowBorder]}>
-                <View style={styles.categoryLeft}>
-                  <View style={[styles.categoryIcon, { backgroundColor: config.bg }]}>
-                    <Feather name={config.icon} size={14} color={config.color} />
-                  </View>
-                  <View style={styles.categoryInfo}>
-                    <Text style={styles.categoryName}>{config.label}</Text>
-                    <View style={styles.catBarBg}>
-                      <View style={[styles.catBarFill, { width: `${catPct}%`, backgroundColor: config.color }]} />
-                    </View>
-                  </View>
-                </View>
-                <View style={styles.categoryRight}>
-                  <Text style={[styles.categoryAmt, { color: spent > 0 ? Colors.textPrimary : Colors.textMuted }]}>
-                    ₹{spent.toLocaleString("en-IN")}
-                  </Text>
-                  <Text style={styles.categoryBudget}>of ₹{budget.toLocaleString("en-IN")}</Text>
-                </View>
+          {/* ─── [3] QUICK ACTIONS BENTO ROW ─── */}
+          <View style={styles.quickActionsRow}>
+            <TouchableOpacity
+              style={styles.quickAction}
+              onPress={() => setQuickAddVisible(true)}
+              activeOpacity={0.8}
+            >
+              <View style={[styles.quickActionCircle, { backgroundColor: Colors.primary }]}>
+                <Feather name="plus" size={20} color="#FFFFFF" />
               </View>
-            );
-          })}
-        </View>
+              <Text style={styles.quickActionLabel} numberOfLines={1}>Add</Text>
+            </TouchableOpacity>
 
-        {/* ── Recent Transactions ──────────────────────── */}
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Recent Transactions</Text>
-          <TouchableOpacity onPress={() => navigation.navigate("Transactions")}>
-            <Text style={styles.seeAll}>See all →</Text>
-          </TouchableOpacity>
-        </View>
+            <TouchableOpacity
+              style={styles.quickAction}
+              onPress={() => navigation.navigate('Insights')}
+              activeOpacity={0.8}
+            >
+              <View style={[styles.quickActionCircle, { backgroundColor: Colors.lavenderDim, borderColor: Colors.lavender }]}>
+                <Feather name="pie-chart" size={19} color={Colors.purple} />
+              </View>
+              <Text style={styles.quickActionLabel} numberOfLines={1}>Expenses</Text>
+            </TouchableOpacity>
 
-        {transactions.length === 0 ? (
-          <View style={styles.emptyState}>
-            <Feather name="inbox" size={32} color={Colors.textMuted} />
-            <Text style={styles.emptyTitle}>No transactions yet</Text>
-            <Text style={styles.emptySub}>
-              Copy a bank SMS and pull to refresh, or tap + to log manually
-            </Text>
+            <TouchableOpacity
+              style={styles.quickAction}
+              onPress={() => navigation.navigate('Bills')}
+              activeOpacity={0.8}
+            >
+              <View style={[styles.quickActionCircle, { backgroundColor: Colors.amberDim, borderColor: Colors.amber }]}>
+                <Feather name="calendar" size={19} color="#B45309" />
+              </View>
+              <Text style={styles.quickActionLabel} numberOfLines={1}>Bills</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.quickAction}
+              onPress={() => navigation.navigate('DetectionHealth')}
+              activeOpacity={0.8}
+            >
+              <View style={[styles.quickActionCircle, { backgroundColor: Colors.greenDim, borderColor: Colors.green }]}>
+                <Feather name="shield" size={19} color={Colors.green} />
+              </View>
+              <Text style={styles.quickActionLabel} numberOfLines={1}>SMS Radar</Text>
+            </TouchableOpacity>
           </View>
-        ) : (
-          transactions.map((txn) => (
-            <TransactionCard key={txn.local_id} transaction={txn} />
-          ))
-        )}
-      </ScrollView>
 
-      {/* ── FAB ─────────────────────────────────────── */}
-      <TouchableOpacity style={styles.fab} onPress={() => setModalVisible(true)} activeOpacity={0.85}>
-        <Feather name="plus" size={22} color={Colors.textInverse} />
-      </TouchableOpacity>
+          {/* ─── [4] SMS RADAR STATUS PILL ─── */}
+          <TouchableOpacity
+            style={[styles.radarBanner, { borderColor: radarBorderColor, backgroundColor: radarBgColor }]}
+            onPress={() => navigation.navigate('DetectionHealth')}
+            activeOpacity={0.8}
+          >
+            <View style={styles.radarBannerLeft}>
+              <Feather name={isRadarHealthy ? 'shield' : 'alert-triangle'} size={14} color={radarColor} style={styles.radarBannerIcon} />
+              <Text style={[styles.radarBannerText, { color: radarColor }]} numberOfLines={1}>
+                {isRadarHealthy
+                  ? 'SMS Radar active — offline bank transaction detection'
+                  : detectionHealth?.permissionsGranted
+                  ? 'Detection paused — tap to enable'
+                  : 'Grant SMS permission to enable auto-radar'}
+              </Text>
+            </View>
+            <Feather name="chevron-right" size={14} color={radarColor} style={{ flexShrink: 0 }} />
+          </TouchableOpacity>
 
-      {/* ── Manual Log Modal ─────────────────────────── */}
-      <Modal visible={modalVisible} animationType="slide" transparent onRequestClose={() => setModalVisible(false)}>
-        <View style={styles.overlay}>
-          <View style={styles.sheet}>
-            <View style={styles.sheetHandle} />
+          {/* ─── [5] EXPENSE BREAKDOWN (PIECHART) BENTO CARD ─── */}
+          <View style={styles.pieCard}>
+            <View style={styles.pieCardHeader}>
+              <View>
+                <View style={styles.pieCardTagRow}>
+                  <Feather name="pie-chart" size={13} color={Colors.primary} style={{ marginRight: 6 }} />
+                  <Text style={styles.pieCardTag}>EXPENSE BREAKDOWN</Text>
+                </View>
+                <Text style={styles.pieCardSub}>Spending distribution by category</Text>
+              </View>
 
-            <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Log Transaction</Text>
-              <TouchableOpacity onPress={() => setModalVisible(false)} style={styles.sheetCloseBtn}>
-                <Feather name="x" size={18} color={Colors.textSecondary} />
+              <TouchableOpacity
+                onPress={() => navigation.navigate('Insights')}
+                style={styles.pieInsightsBtn}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.pieInsightsBtnText}>Full Report</Text>
+                <Feather name="arrow-right" size={12} color={Colors.primary} style={{ marginLeft: 3 }} />
               </TouchableOpacity>
             </View>
 
-            {/* Type toggle */}
-            <View style={styles.typeRow}>
-              {["debit", "credit"].map((t) => (
-                <TouchableOpacity
-                  key={t}
-                  style={[
-                    styles.typeBtn,
-                    manualType === t && {
-                      backgroundColor: t === "debit" ? Colors.redDim : Colors.greenDim,
-                      borderColor: t === "debit" ? Colors.red : Colors.green,
-                    },
-                  ]}
-                  onPress={() => setManualType(t)}
-                >
-                  <Text style={[
-                    styles.typeLabel,
-                    manualType === t && {
-                      color: t === "debit" ? Colors.red : Colors.green,
-                      fontWeight: FontWeight.bold,
-                    }
-                  ]}>
-                    {t === "debit" ? "Expense" : "Income"}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <View style={styles.modalFieldWrap}>
-              <Text style={styles.modalFieldLabel}>AMOUNT (₹)</Text>
-              <TextInput
-                style={styles.sheetInput}
-                placeholder="0"
-                placeholderTextColor={Colors.textMuted}
-                keyboardType="numeric"
-                value={manualAmount}
-                onChangeText={setManualAmount}
+            {/* The Donut Chart */}
+            <View style={styles.pieWrapper}>
+              <PieChart
+                data={chartData}
+                size={180}
+                strokeWidth={24}
+                selectedCategory={selectedChartCat}
+                onSelectCategory={setSelectedChartCat}
+                showLegend={true}
               />
             </View>
-
-            <View style={styles.modalFieldWrap}>
-              <Text style={styles.modalFieldLabel}>MERCHANT / WHERE</Text>
-              <TextInput
-                style={styles.sheetInput}
-                placeholder="e.g. Zomato, Netflix..."
-                placeholderTextColor={Colors.textMuted}
-                value={manualMerchant}
-                onChangeText={setManualMerchant}
-              />
-            </View>
-
-            <View style={styles.modalFieldWrap}>
-              <Text style={styles.modalFieldLabel}>NOTE (OPTIONAL)</Text>
-              <TextInput
-                style={styles.sheetInput}
-                placeholder="Add a note"
-                placeholderTextColor={Colors.textMuted}
-                value={manualNote}
-                onChangeText={setManualNote}
-              />
-            </View>
-
-            {/* Category selector */}
-            <Text style={[styles.modalFieldLabel, { marginBottom: 8 }]}>CATEGORY</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.catPicker}>
-              {Object.entries(CategoryConfig).map(([key, config]) => (
-                <TouchableOpacity
-                  key={key}
-                  style={[
-                    styles.catChip,
-                    manualCategory === key && { backgroundColor: config.bg, borderColor: config.color },
-                  ]}
-                  onPress={() => setManualCategory(key)}
-                >
-                  <Feather
-                    name={config.icon}
-                    size={13}
-                    color={manualCategory === key ? config.color : Colors.textMuted}
-                    style={{ marginRight: 5 }}
-                  />
-                  <Text style={[
-                    styles.catChipText,
-                    manualCategory === key && { color: config.color, fontWeight: FontWeight.semibold }
-                  ]}>
-                    {config.label.split(" ")[0]}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-
-            <TouchableOpacity style={styles.saveBtn} onPress={handleSaveManualTransaction} activeOpacity={0.85}>
-              <Text style={styles.saveBtnText}>Save Transaction</Text>
-            </TouchableOpacity>
           </View>
-        </View>
-      </Modal>
+
+          {/* ─── [6] 2×2 BENTO STAT CARDS ─── */}
+          <View style={styles.bentoGrid}>
+            {/* Card A: Budget */}
+            <View style={[styles.bentoCard, styles.bentoHalf]}>
+              <View style={styles.bentoCardHeaderRow}>
+                <Text style={styles.bentoCardLabel} numberOfLines={1}>Budget</Text>
+                <Feather name="sliders" size={12} color={Colors.textMuted} />
+              </View>
+              <Text
+                style={[styles.bentoCardValue, { color: budgetColor }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.6}
+              >
+                ₹{Math.abs(remainingBudget).toLocaleString('en-IN')}
+              </Text>
+              <Text style={styles.bentoCardSub} numberOfLines={1}>
+                {isOverBudget ? 'over monthly limit' : 'left for this month'}
+              </Text>
+              {/* Progress bar */}
+              <View style={styles.bentoBudgetTrack}>
+                <View
+                  style={[
+                    styles.bentoBudgetFill,
+                    { width: `${budgetRatio}%`, backgroundColor: budgetColor },
+                  ]}
+                />
+              </View>
+            </View>
+
+            {/* Card B: Daily Burn */}
+            <View style={[styles.bentoCard, styles.bentoHalf]}>
+              <View style={styles.bentoCardHeaderRow}>
+                <Text style={styles.bentoCardLabel} numberOfLines={1}>Daily Burn</Text>
+                <Feather name="zap" size={12} color={Colors.amber} />
+              </View>
+              <Text
+                style={styles.bentoCardValue}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.6}
+              >
+                {isOverBudget ? '—' : `₹${dailyBurn.toLocaleString('en-IN')}`}
+              </Text>
+              <Text style={styles.bentoCardSub} numberOfLines={1}>
+                {daysRemaining} days left
+              </Text>
+              <View style={[styles.bentoBadge, { backgroundColor: isOverBudget ? Colors.redDim : Colors.violetDim }]}>
+                <Text style={[styles.bentoBadgeText, { color: isOverBudget ? Colors.red : Colors.primary }]} numberOfLines={1}>
+                  {budgetRatio}% budget spent
+                </Text>
+              </View>
+            </View>
+
+            {/* Card C: This Month Spent */}
+            <View style={[styles.bentoCard, styles.bentoHalf]}>
+              <View style={styles.bentoCardHeaderRow}>
+                <Text style={styles.bentoCardLabel} numberOfLines={1}>This Month</Text>
+                <Feather name="arrow-down-left" size={12} color={Colors.red} />
+              </View>
+              <Text
+                style={[styles.bentoCardValue, { color: Colors.red }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.6}
+              >
+                ₹{totalSpent.toLocaleString('en-IN')}
+              </Text>
+              <Text style={styles.bentoCardSub} numberOfLines={1}>total expenses</Text>
+            </View>
+
+            {/* Card D: Income */}
+            <View style={[styles.bentoCard, styles.bentoHalf]}>
+              <View style={styles.bentoCardHeaderRow}>
+                <Text style={styles.bentoCardLabel} numberOfLines={1}>Income</Text>
+                <Feather name="arrow-up-right" size={12} color={Colors.green} />
+              </View>
+              <Text
+                style={[styles.bentoCardValue, { color: Colors.green }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.6}
+              >
+                ₹{totalIncome.toLocaleString('en-IN')}
+              </Text>
+              <Text style={styles.bentoCardSub} numberOfLines={1}>received</Text>
+            </View>
+          </View>
+
+          {/* ─── [7] UPCOMING BILLS ─── */}
+          {upcomingBills.length > 0 && (
+            <View style={styles.section}>
+              <View style={styles.sectionHeader}>
+                <Text style={styles.sectionTitle} numberOfLines={1}>Upcoming Bills</Text>
+                <TouchableOpacity onPress={() => navigation.navigate('Bills')} activeOpacity={0.7}>
+                  <Text style={styles.sectionViewAll}>View All</Text>
+                </TouchableOpacity>
+              </View>
+
+              {upcomingBills.slice(0, 3).map((bill) => {
+                const cfg = CategoryConfig[bill.category] || CategoryConfig.bills;
+                return (
+                  <View key={bill.id} style={styles.billRow}>
+                    <View style={[styles.billEmojiCircle, { backgroundColor: cfg.bg }]}>
+                      <Text style={styles.billEmoji}>{cfg.emoji}</Text>
+                    </View>
+                    <View style={styles.billDetails}>
+                      <Text style={styles.billName} numberOfLines={1}>{bill.name}</Text>
+                      <Text style={styles.billDue} numberOfLines={1}>
+                        Due on {bill.due_date}th of this month
+                      </Text>
+                    </View>
+                    <View style={styles.billAction}>
+                      <Text style={styles.billAmount} numberOfLines={1} adjustsFontSizeToFit>
+                        ₹{Number(bill.amount).toLocaleString('en-IN')}
+                      </Text>
+                      <TouchableOpacity
+                        style={styles.billPayBtn}
+                        onPress={() => handlePayBill(bill)}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.billPayText}>Mark Paid</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+
+          {/* ─── [8] RECENT TRANSACTIONS ─── */}
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle} numberOfLines={1}>Recent Transactions</Text>
+            {transactions.length > 0 && (
+              <TouchableOpacity onPress={() => navigation.navigate('Transactions')} activeOpacity={0.7}>
+                <Text style={styles.sectionViewAll}>View All</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {transactions.length === 0 ? (
+            /* Empty State */
+            <View style={styles.emptyCard}>
+              <View style={styles.emptyIconCircle}>
+                <Feather name="credit-card" size={26} color={Colors.primary} />
+              </View>
+              <Text style={styles.emptyTitle}>No Transactions Yet</Text>
+              <Text style={styles.emptySubtitle}>
+                RupeePulse auto-detects transactions from bank SMS messages completely offline and private.
+              </Text>
+              <View style={styles.emptyActions}>
+                <TouchableOpacity
+                  style={styles.emptyPrimaryBtn}
+                  onPress={() => setQuickAddVisible(true)}
+                  activeOpacity={0.85}
+                >
+                  <Feather name="plus-circle" size={15} color="#FFFFFF" style={{ marginRight: 6 }} />
+                  <Text style={styles.emptyPrimaryText}>Log First Expense</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.emptySecondaryBtn}
+                  onPress={() => navigation.navigate('DetectionHealth')}
+                  activeOpacity={0.85}
+                >
+                  <Feather name="shield" size={15} color={Colors.textSecondary} style={{ marginRight: 6 }} />
+                  <Text style={styles.emptySecondaryText}>Check SMS Radar</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : (
+            <View style={styles.txnList}>
+              {transactions.slice(0, 5).map((txn) => (
+                <TransactionCard
+                  key={txn.local_id || String(txn.id)}
+                  transaction={txn}
+                  onPress={() => setSelectedTxn(txn)}
+                />
+              ))}
+            </View>
+          )}
+
+        </Animated.View>
+      </ScrollView>
+
+      {/* Floating Add Button */}
+      <TouchableOpacity
+        style={styles.fab}
+        onPress={() => setQuickAddVisible(true)}
+        activeOpacity={0.9}
+      >
+        <Feather name="plus" size={24} color="#FFFFFF" />
+      </TouchableOpacity>
+
+      {/* Quick Add Modal */}
+      <QuickAddModal
+        visible={quickAddVisible}
+        onClose={() => setQuickAddVisible(false)}
+        onSuccess={loadData}
+      />
+
+      {/* Transaction Details Modal */}
+      <TransactionDetailsModal
+        visible={Boolean(selectedTxn)}
+        transaction={selectedTxn}
+        onClose={() => setSelectedTxn(null)}
+        onUpdated={() => {
+          setSelectedTxn(null);
+          loadData();
+        }}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: Colors.bg },
-  container: { flex: 1 },
-  content: { paddingHorizontal: Spacing.md, paddingTop: 52, paddingBottom: 120 },
+  root: {
+    flex: 1,
+    backgroundColor: Colors.bg,
+  },
+  container: {
+    flex: 1,
+  },
+  content: {
+    paddingHorizontal: Spacing.md,
+    paddingTop: Platform.OS === 'ios' ? 54 : 44,
+    paddingBottom: 110,
+  },
 
-  // Header
-  header: {
-    flexDirection: "row", justifyContent: "space-between", alignItems: "center",
-    marginBottom: Spacing.md,
+  // ─── [1] HEADER ───────────────────────────────────────────────────────────
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 18,
   },
-  greeting: { fontSize: FontSize.xl, color: Colors.textPrimary, fontWeight: FontWeight.bold, letterSpacing: -0.4 },
-  greetingSub: { fontSize: FontSize.xs, color: Colors.textMuted, marginTop: 2 },
-  headerRight: { flexDirection: "row", alignItems: "center", gap: 10 },
-  syncBadge: {
-    flexDirection: "row", alignItems: "center",
-    backgroundColor: Colors.greenDim, borderRadius: Radius.full,
-    paddingHorizontal: 8, paddingVertical: 4, borderWidth: 1, borderColor: Colors.greenBorder,
+  headerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    marginRight: 10,
   },
-  syncDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: Colors.green, marginRight: 5 },
-  syncBadgeText: { fontSize: 10, color: Colors.green, fontWeight: FontWeight.bold, letterSpacing: 0.3 },
-  avatarBtn: {
-    width: 36, height: 36, borderRadius: 18,
-    backgroundColor: Colors.bgCard, borderWidth: 1, borderColor: Colors.borderStrong,
-    alignItems: "center", justifyContent: "center",
+  avatarCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: Colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+    flexShrink: 0,
+    shadowColor: Colors.primary,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 6,
+    elevation: 3,
   },
-  avatarText: { color: Colors.green, fontSize: FontSize.md, fontWeight: FontWeight.bold },
+  avatarInitial: {
+    color: '#FFFFFF',
+    fontSize: FontSize.md,
+    fontWeight: FontWeight.bold,
+  },
+  greetingStack: {
+    flex: 1,
+  },
+  greetingName: {
+    fontSize: FontSize.md,
+    fontWeight: FontWeight.bold,
+    color: Colors.textPrimary,
+    letterSpacing: -0.2,
+  },
+  greetingDate: {
+    fontSize: FontSize.xs,
+    color: Colors.textMuted,
+    marginTop: 2,
+  },
+  syncPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    flexShrink: 0,
+  },
+  syncIcon: {
+    marginRight: 4,
+  },
+  syncPillText: {
+    fontSize: FontSize.xs,
+    fontWeight: FontWeight.semibold,
+  },
 
-  // Clipboard banner
-  clipBanner: {
-    backgroundColor: Colors.bgCard, borderRadius: Radius.md,
-    borderWidth: 1, borderColor: Colors.borderGreen,
-    padding: Spacing.md, marginBottom: Spacing.md,
-  },
-  clipTopRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 4 },
-  clipLeft: { flexDirection: "row", alignItems: "center", flex: 1 },
-  clipLabel: { fontSize: 10, color: Colors.green, fontWeight: FontWeight.bold, letterSpacing: 0.8, textTransform: "uppercase" },
-  clipAmt: { fontSize: FontSize.sm, color: Colors.textPrimary, fontWeight: FontWeight.semibold, marginTop: 2 },
-  clipActions: { flexDirection: "row", alignItems: "center", gap: 10 },
-  clipExpandedSection: { marginTop: Spacing.sm, borderTopWidth: 1, borderTopColor: Colors.border, paddingTop: Spacing.sm },
-  clipHint: { fontSize: 11, color: Colors.textMuted, marginBottom: 8 },
-  clipCatRow: { marginBottom: 10 },
-  clipCatChip: {
-    flexDirection: "row", alignItems: "center",
-    backgroundColor: Colors.bgInput, borderWidth: 1, borderColor: Colors.border,
-    borderRadius: Radius.full, paddingHorizontal: 10, paddingVertical: 5, marginRight: 7,
-  },
-  clipCatText: { fontSize: 11, color: Colors.textMuted },
-  clipRememberRow: { flexDirection: "row", alignItems: "center", marginBottom: 4 },
-  clipCheckbox: {
-    width: 16, height: 16, borderRadius: 3,
-    borderWidth: 1, borderColor: Colors.borderStrong,
-    backgroundColor: Colors.bgInput,
-    alignItems: "center", justifyContent: "center", marginRight: 8,
-  },
-  clipCheckboxOn: { backgroundColor: Colors.green, borderColor: Colors.green },
-  clipRememberText: { fontSize: 11, color: Colors.textSecondary, flex: 1 },
-  clipLogBtn: {
-    backgroundColor: Colors.green, borderRadius: Radius.xs,
-    paddingVertical: 9, alignItems: "center", marginTop: Spacing.sm,
-  },
-  clipLogText: { color: Colors.textInverse, fontSize: FontSize.xs, fontWeight: FontWeight.bold },
-
-  // Hero card
+  // ─── [2] MIDDLE SIGNATURE HERO BALANCE CARD ──────────────────────────────
   heroCard: {
-    backgroundColor: Colors.bgCard, borderRadius: Radius.lg,
-    borderWidth: 1, borderColor: Colors.border,
-    padding: Spacing.md, marginBottom: Spacing.lg,
+    backgroundColor: Colors.primary,
+    borderRadius: 28,
+    padding: 22,
+    marginBottom: 20,
+    shadowColor: Colors.primary,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.28,
+    shadowRadius: 18,
+    elevation: 8,
+    position: 'relative',
+    overflow: 'hidden',
   },
-  heroTop: { flexDirection: "row", justifyContent: "space-between", marginBottom: Spacing.md },
-  heroLabel: { fontSize: 10, color: Colors.textMuted, letterSpacing: 1.2, fontWeight: FontWeight.bold, marginBottom: 4 },
-  heroAmount: { fontSize: FontSize.xxxl, color: Colors.textPrimary, fontWeight: FontWeight.bold, letterSpacing: -1 },
-  heroRightCol: { alignItems: "flex-end" },
-  heroBudgetLabel: { fontSize: 10, color: Colors.textMuted, letterSpacing: 1.2, fontWeight: FontWeight.bold, marginBottom: 4 },
-  heroBudgetAmt: { fontSize: FontSize.lg, color: Colors.textSecondary, fontWeight: FontWeight.semibold },
-  trackBg: { height: 4, backgroundColor: Colors.bgInput, borderRadius: Radius.full, overflow: "hidden", marginBottom: 8 },
-  trackFill: { height: "100%", borderRadius: Radius.full },
-  heroFooter: { flexDirection: "row", justifyContent: "space-between" },
-  heroRemaining: { fontSize: FontSize.xs, color: Colors.textMuted },
-  heroPct: { fontSize: FontSize.xs, fontWeight: FontWeight.bold },
-
-  // Section header
-  sectionHeader: {
-    flexDirection: "row", justifyContent: "space-between", alignItems: "center",
-    marginBottom: 10, marginTop: 4,
+  heroTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
   },
-  sectionTitle: { fontSize: FontSize.sm, color: Colors.textSecondary, fontWeight: FontWeight.semibold },
-  sectionSub: { fontSize: FontSize.xs, color: Colors.textMuted },
-  seeAll: { fontSize: FontSize.xs, color: Colors.green, fontWeight: FontWeight.semibold },
-
-  // Category table
-  categoryTable: {
-    backgroundColor: Colors.bgCard, borderRadius: Radius.lg,
-    borderWidth: 1, borderColor: Colors.border, marginBottom: Spacing.lg, overflow: "hidden",
+  heroBadge: {
+    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    borderRadius: Radius.full,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.22)',
   },
-  categoryRow: {
-    flexDirection: "row", justifyContent: "space-between", alignItems: "center",
-    paddingHorizontal: Spacing.md, paddingVertical: 12,
+  heroBadgeText: {
+    fontSize: 10,
+    fontWeight: FontWeight.bold,
+    color: '#FFFFFF',
+    letterSpacing: 1.2,
   },
-  categoryRowBorder: { borderBottomWidth: 1, borderBottomColor: Colors.border },
-  categoryLeft: { flexDirection: "row", alignItems: "center", flex: 1 },
-  categoryIcon: {
-    width: 32, height: 32, borderRadius: Radius.sm,
-    alignItems: "center", justifyContent: "center", marginRight: 12, flexShrink: 0,
+  heroActiveDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: Colors.amber,
   },
-  categoryInfo: { flex: 1 },
-  categoryName: { fontSize: FontSize.sm, color: Colors.textPrimary, fontWeight: FontWeight.medium, marginBottom: 5 },
-  catBarBg: { height: 2, backgroundColor: Colors.bgInput, borderRadius: Radius.full, overflow: "hidden" },
-  catBarFill: { height: "100%", borderRadius: Radius.full },
-  categoryRight: { alignItems: "flex-end", marginLeft: 12 },
-  categoryAmt: { fontSize: FontSize.sm, fontWeight: FontWeight.bold, letterSpacing: -0.2 },
-  categoryBudget: { fontSize: 10, color: Colors.textMuted, marginTop: 2 },
-
-  // Empty state
-  emptyState: { alignItems: "center", paddingVertical: Spacing.xl },
-  emptyTitle: { fontSize: FontSize.md, color: Colors.textSecondary, fontWeight: FontWeight.semibold, marginTop: 12, marginBottom: 6 },
-  emptySub: { fontSize: FontSize.xs, color: Colors.textMuted, textAlign: "center", lineHeight: 18, paddingHorizontal: Spacing.lg },
-
-  // FAB
-  fab: {
-    position: "absolute", bottom: 98, right: 18,
-    width: 50, height: 50, borderRadius: 25,
+  heroBalanceRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    marginBottom: 18,
+  },
+  heroCurrencySuper: {
+    fontSize: FontSize.xxl,
+    fontWeight: FontWeight.bold,
+    color: Colors.amber,
+    marginRight: 4,
+    flexShrink: 0,
+  },
+  heroBalanceNumber: {
+    fontSize: 40,
+    fontWeight: FontWeight.black,
+    color: '#FFFFFF',
+    letterSpacing: -1.2,
+    flex: 1,
+  },
+  heroChipsRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  chipIncome: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    borderRadius: Radius.md,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    gap: 8,
+  },
+  chipIconBoxIncome: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     backgroundColor: Colors.green,
-    alignItems: "center", justifyContent: "center",
-    elevation: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  chipSpent: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    borderRadius: Radius.md,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    gap: 8,
+  },
+  chipIconBoxSpent: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: Colors.red,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  chipMetaLabel: {
+    fontSize: 10,
+    color: 'rgba(255, 255, 255, 0.75)',
+    fontWeight: FontWeight.medium,
+  },
+  chipIncomeText: {
+    fontSize: 12,
+    fontWeight: FontWeight.bold,
+    color: '#FFFFFF',
+    marginTop: 1,
+  },
+  chipSpentText: {
+    fontSize: 12,
+    fontWeight: FontWeight.bold,
+    color: '#FFFFFF',
+    marginTop: 1,
   },
 
-  // Modal
-  overlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.65)", justifyContent: "flex-end" },
-  sheet: {
+  // ─── [3] QUICK ACTIONS ────────────────────────────────────────────────────
+  quickActionsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 18,
+    paddingHorizontal: 4,
+  },
+  quickAction: {
+    alignItems: 'center',
+    width: '22%',
+  },
+  quickActionCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 6,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    shadowColor: Colors.primary,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  quickActionLabel: {
+    fontSize: FontSize.xs,
+    fontWeight: FontWeight.semibold,
+    color: Colors.textSecondary,
+    textAlign: 'center',
+  },
+
+  // ─── [4] SMS RADAR BANNER ─────────────────────────────────────────────────
+  radarBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderRadius: Radius.md,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderWidth: 1,
+    marginBottom: 18,
+  },
+  radarBannerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    marginRight: 8,
+  },
+  radarBannerIcon: {
+    marginRight: 8,
+    flexShrink: 0,
+  },
+  radarBannerText: {
+    fontSize: FontSize.xs,
+    fontWeight: FontWeight.semibold,
+    flex: 1,
+  },
+
+  // ─── [5] EXPENSE BREAKDOWN (PIECHART) BENTO CARD ──────────────────────────
+  pieCard: {
     backgroundColor: Colors.bgCard,
-    borderTopLeftRadius: Radius.xl, borderTopRightRadius: Radius.xl,
-    borderWidth: 1, borderColor: Colors.borderStrong,
-    padding: Spacing.lg,
-    paddingBottom: Platform.OS === "ios" ? 40 : Spacing.xl,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: 18,
+    marginBottom: 18,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.04,
+    shadowRadius: 14,
+    elevation: 2,
   },
-  sheetHandle: { width: 36, height: 3, backgroundColor: Colors.border, borderRadius: 2, alignSelf: "center", marginBottom: Spacing.md },
-  sheetHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: Spacing.md },
-  sheetTitle: { fontSize: FontSize.lg, color: Colors.textPrimary, fontWeight: FontWeight.bold },
-  sheetCloseBtn: { padding: 4 },
-  typeRow: { flexDirection: "row", gap: 8, marginBottom: Spacing.md },
-  typeBtn: {
-    flex: 1, paddingVertical: 11, borderRadius: Radius.sm,
-    borderWidth: 1, borderColor: Colors.border,
-    backgroundColor: Colors.bgInput, alignItems: "center",
+  pieCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    marginBottom: 10,
   },
-  typeLabel: { color: Colors.textSecondary, fontSize: FontSize.sm },
-  modalFieldWrap: { marginBottom: Spacing.sm },
-  modalFieldLabel: { fontSize: 10, color: Colors.textMuted, fontWeight: FontWeight.bold, letterSpacing: 1.2, marginBottom: 6 },
-  sheetInput: {
-    backgroundColor: Colors.bgInput, borderRadius: Radius.sm, borderWidth: 1,
-    borderColor: Colors.border, color: Colors.textPrimary, fontSize: FontSize.md,
-    paddingHorizontal: Spacing.md, paddingVertical: 12,
+  pieCardTagRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
-  catPicker: { marginBottom: Spacing.md },
-  catChip: {
-    flexDirection: "row", alignItems: "center",
-    backgroundColor: Colors.bgInput, borderWidth: 1, borderColor: Colors.border,
-    borderRadius: Radius.full, paddingHorizontal: 12, paddingVertical: 7, marginRight: 8,
+  pieCardTag: {
+    fontSize: 10,
+    fontWeight: FontWeight.bold,
+    color: Colors.primary,
+    letterSpacing: 1.1,
   },
-  catChipText: { color: Colors.textMuted, fontSize: FontSize.xs },
-  saveBtn: {
-    backgroundColor: Colors.green, borderRadius: Radius.sm,
-    paddingVertical: 15, alignItems: "center", marginTop: 4,
+  pieCardSub: {
+    fontSize: 12,
+    color: Colors.textMuted,
+    marginTop: 2,
   },
-  saveBtnText: { color: Colors.textInverse, fontSize: FontSize.md, fontWeight: FontWeight.bold, letterSpacing: 0.3 },
+  pieInsightsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.violetDim,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    borderColor: Colors.violetBorder,
+  },
+  pieInsightsBtnText: {
+    fontSize: 11,
+    fontWeight: FontWeight.bold,
+    color: Colors.primary,
+  },
+  pieWrapper: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+  },
+
+  // ─── [6] 2×2 BENTO STAT CARDS ─────────────────────────────────────────────
+  bentoGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginBottom: 18,
+  },
+  bentoCard: {
+    backgroundColor: Colors.bgCard,
+    borderRadius: Radius.lg,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.03,
+    shadowRadius: 8,
+    elevation: 1,
+  },
+  bentoHalf: {
+    width: '48%',
+  },
+  bentoCardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  bentoCardLabel: {
+    fontSize: 10,
+    fontWeight: FontWeight.bold,
+    color: Colors.textMuted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.8,
+  },
+  bentoCardValue: {
+    fontSize: FontSize.lg,
+    fontWeight: FontWeight.black,
+    color: Colors.textPrimary,
+    letterSpacing: -0.4,
+    marginBottom: 2,
+  },
+  bentoCardSub: {
+    fontSize: 11,
+    color: Colors.textMuted,
+    marginBottom: 8,
+  },
+  bentoBudgetTrack: {
+    height: 4,
+    backgroundColor: Colors.bgCardAlt,
+    borderRadius: Radius.full,
+    overflow: 'hidden',
+    marginTop: 4,
+  },
+  bentoBudgetFill: {
+    height: '100%',
+    borderRadius: Radius.full,
+  },
+  bentoBadge: {
+    alignSelf: 'flex-start',
+    borderRadius: Radius.full,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    marginTop: 4,
+  },
+  bentoBadgeText: {
+    fontSize: 10,
+    fontWeight: FontWeight.bold,
+  },
+
+  // ─── [7] UPCOMING BILLS ───────────────────────────────────────────────────
+  section: {
+    marginBottom: 18,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  sectionTitle: {
+    fontSize: FontSize.md,
+    fontWeight: FontWeight.bold,
+    color: Colors.textPrimary,
+    letterSpacing: -0.2,
+    flex: 1,
+    marginRight: 8,
+  },
+  sectionViewAll: {
+    fontSize: FontSize.xs,
+    fontWeight: FontWeight.bold,
+    color: Colors.primary,
+    flexShrink: 0,
+  },
+  billRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.bgCard,
+    borderRadius: Radius.lg,
+    padding: 13,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    shadowColor: Colors.primary,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.03,
+    shadowRadius: 6,
+    elevation: 1,
+  },
+  billEmojiCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+    flexShrink: 0,
+  },
+  billEmoji: {
+    fontSize: 16,
+  },
+  billDetails: {
+    flex: 1,
+    marginRight: 8,
+  },
+  billName: {
+    fontSize: FontSize.sm,
+    fontWeight: FontWeight.bold,
+    color: Colors.textPrimary,
+  },
+  billDue: {
+    fontSize: FontSize.xs,
+    color: Colors.textMuted,
+    marginTop: 2,
+  },
+  billAction: {
+    alignItems: 'flex-end',
+  },
+  billAmount: {
+    fontSize: FontSize.sm,
+    fontWeight: FontWeight.bold,
+    color: Colors.textPrimary,
+    marginBottom: 4,
+  },
+  billPayBtn: {
+    borderWidth: 1,
+    borderColor: Colors.redBorder,
+    backgroundColor: Colors.redDim,
+    borderRadius: Radius.full,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  billPayText: {
+    fontSize: 10,
+    fontWeight: FontWeight.bold,
+    color: Colors.red,
+  },
+
+  // ─── RECENT TRANSACTIONS ──────────────────────────────────────────────────
+  txnList: {
+    marginBottom: 10,
+  },
+
+  // ─── [9] EMPTY STATE ──────────────────────────────────────────────────────
+  emptyCard: {
+    backgroundColor: Colors.bgCard,
+    borderRadius: 24,
+    padding: 24,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: Colors.border,
+    marginBottom: 10,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.04,
+    shadowRadius: 12,
+    elevation: 2,
+  },
+  emptyIconCircle: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    backgroundColor: Colors.violetDim,
+    borderWidth: 1,
+    borderColor: Colors.violetBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
+  },
+  emptyTitle: {
+    fontSize: FontSize.md,
+    fontWeight: FontWeight.bold,
+    color: Colors.textPrimary,
+    marginBottom: 6,
+    textAlign: 'center',
+  },
+  emptySubtitle: {
+    fontSize: FontSize.xs,
+    color: Colors.textSecondary,
+    textAlign: 'center',
+    lineHeight: 18,
+    marginBottom: 18,
+    paddingHorizontal: 10,
+  },
+  emptyActions: {
+    width: '100%',
+    gap: 10,
+  },
+  emptyPrimaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.primary,
+    borderRadius: Radius.md,
+    paddingVertical: 12,
+  },
+  emptyPrimaryText: {
+    color: '#FFFFFF',
+    fontSize: FontSize.sm,
+    fontWeight: FontWeight.bold,
+  },
+  emptySecondaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.bgCardAlt,
+    borderRadius: Radius.md,
+    paddingVertical: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  emptySecondaryText: {
+    color: Colors.textSecondary,
+    fontSize: FontSize.sm,
+    fontWeight: FontWeight.semibold,
+  },
+
+  // ─── FLOATING ACTION BUTTON ───────────────────────────────────────────────
+  fab: {
+    position: 'absolute',
+    bottom: 24,
+    right: 20,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: Colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: Colors.primary,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.38,
+    shadowRadius: 12,
+    elevation: 8,
+  },
 });

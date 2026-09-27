@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from "react";
+﻿import React, { useEffect, useState, useCallback } from "react";
 import {
   View,
   Text,
@@ -7,6 +7,7 @@ import {
   TextInput,
   TouchableOpacity,
   Alert,
+  StatusBar,
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { Colors, Spacing, Radius, FontSize, FontWeight } from "../../constants/theme";
@@ -74,7 +75,7 @@ export default function SplitwiseScreen() {
   const handleSettle = async (item) => {
     Alert.alert(
       "Settle Balance",
-      `Mark split of ₹${item.share_amount} with ${item.friend_name} as settled?`,
+      `Mark split of ₹${item.share_amount.toLocaleString("en-IN")} with ${item.friend_name} as settled?`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -115,7 +116,9 @@ export default function SplitwiseScreen() {
     .reduce((acc, s) => acc + s.share_amount, 0);
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <ScrollView style={styles.container} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <StatusBar barStyle={Colors.statusBarStyle} backgroundColor={Colors.bg} />
+
       <View style={styles.header}>
         <Text style={styles.title}>Splitwise</Text>
         <Text style={styles.subtitle}>Split bills & track group balances</Text>
@@ -140,7 +143,7 @@ export default function SplitwiseScreen() {
 
       {/* Quick Add Split Form */}
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>new split</Text>
+        <Text style={styles.cardTitle}>NEW SPLIT</Text>
 
         <TextInput
           style={styles.input}
@@ -185,6 +188,7 @@ export default function SplitwiseScreen() {
               isOwed && { backgroundColor: Colors.greenDim, borderColor: Colors.green },
             ]}
             onPress={() => setIsOwed(true)}
+            activeOpacity={0.7}
           >
             <Text style={[styles.toggleText, isOwed && { color: Colors.green, fontWeight: FontWeight.bold }]}>
               They owe me
@@ -196,6 +200,7 @@ export default function SplitwiseScreen() {
               !isOwed && { backgroundColor: Colors.redDim, borderColor: Colors.red },
             ]}
             onPress={() => setIsOwed(false)}
+            activeOpacity={0.7}
           >
             <Text style={[styles.toggleText, !isOwed && { color: Colors.red, fontWeight: FontWeight.bold }]}>
               I owe them
@@ -203,36 +208,37 @@ export default function SplitwiseScreen() {
           </TouchableOpacity>
         </View>
 
-        <TouchableOpacity style={styles.addBtn} onPress={handleAddSplit} activeOpacity={0.8}>
-          <Text style={styles.addBtnText}>Log split</Text>
+        <TouchableOpacity style={styles.addBtn} onPress={handleAddSplit} activeOpacity={0.85}>
+          <Text style={styles.addBtnText}>Save Split</Text>
         </TouchableOpacity>
       </View>
 
-      {/* Splits List */}
-      <Text style={styles.sectionLabel}>ACTIVE SPLITS</Text>
+      {/* Active Splits List */}
+      <Text style={styles.sectionLabel}>PENDING BALANCES</Text>
       {activeSplits.length === 0 ? (
         <View style={styles.empty}>
-          <Feather name="check-circle" size={32} color={Colors.green} style={{ marginBottom: 12 }} />
-          <Text style={styles.emptyText}>All balances settled</Text>
+          <Text style={styles.emptyEmoji}>🤝</Text>
+          <Text style={styles.emptyText}>All balances are settled</Text>
         </View>
       ) : (
         activeSplits.map((item) => {
           const owesMe = item.type === "owes_me";
           const accentColor = owesMe ? Colors.green : Colors.red;
+
           return (
             <View key={item.id} style={styles.splitItem}>
               <View style={[styles.accentBar, { backgroundColor: accentColor }]} />
               <View style={styles.splitDetails}>
-                <Text style={styles.splitDesc} numberOfLines={1}>{item.description}</Text>
+                <Text style={styles.splitDesc}>{item.description}</Text>
                 <Text style={styles.splitMeta}>
-                  with {item.friend_name} · Total bill: ₹{item.amount}
+                  {owesMe ? `${item.friend_name} owes you` : `You owe ${item.friend_name}`} • Total ₹{item.amount.toLocaleString("en-IN")}
                 </Text>
               </View>
               <View style={styles.splitAmountCol}>
                 <Text style={[styles.splitAmount, { color: accentColor }]}>
-                  {owesMe ? "+" : "-"}₹{item.share_amount}
+                  {owesMe ? "+" : "−"}₹{item.share_amount.toLocaleString("en-IN")}
                 </Text>
-                <TouchableOpacity onPress={() => handleSettle(item)} style={styles.settleBtn} activeOpacity={0.7}>
+                <TouchableOpacity onPress={() => handleSettle(item)} style={styles.settleBtn} activeOpacity={0.8}>
                   <Text style={styles.settleText}>Settle</Text>
                 </TouchableOpacity>
               </View>
@@ -250,66 +256,79 @@ const styles = StyleSheet.create({
   header: { marginBottom: Spacing.lg },
   title: {
     fontSize: FontSize.xxl, color: Colors.textPrimary,
-    fontWeight: FontWeight.black, letterSpacing: -1,
+    fontWeight: FontWeight.bold, letterSpacing: -0.6,
   },
-  subtitle: { fontSize: FontSize.xs, color: Colors.textMuted, marginTop: 2, textTransform: "uppercase", letterSpacing: 0.5 },
+  subtitle: { fontSize: FontSize.xs, color: Colors.textSecondary, marginTop: 2 },
   summaryCard: {
-    flexDirection: "row", backgroundColor: Colors.bgCard,
-    borderRadius: Radius.xl, borderWidth: 1, borderColor: Colors.border,
-    padding: Spacing.lg, marginBottom: Spacing.lg, alignItems: "center",
+    flexDirection: "row", alignItems: "center",
+    backgroundColor: Colors.bgCard, borderRadius: Radius.xl,
+    padding: Spacing.lg, borderWidth: 1, borderColor: Colors.border,
+    marginBottom: Spacing.lg, shadowColor: "#0F172A",
+    shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05,
+    shadowRadius: 10, elevation: 2,
   },
   summaryCol: { flex: 1, alignItems: "center" },
   summaryDivider: { width: 1, height: 36, backgroundColor: Colors.border },
-  summaryLabel: { color: Colors.textMuted, fontSize: 9, fontWeight: FontWeight.bold, letterSpacing: 1, marginBottom: 4 },
-  summaryValue: { fontSize: FontSize.xl, fontWeight: FontWeight.black, letterSpacing: -0.5 },
+  summaryLabel: { fontSize: 9, color: Colors.textMuted, fontWeight: FontWeight.bold, letterSpacing: 1, marginBottom: 4 },
+  summaryValue: { fontSize: FontSize.lg, fontWeight: FontWeight.black },
   card: {
     backgroundColor: Colors.bgCard, borderRadius: Radius.xl,
     borderWidth: 1, borderColor: Colors.border,
     padding: Spacing.lg, marginBottom: Spacing.lg,
+    shadowColor: "#0F172A", shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05, shadowRadius: 10, elevation: 2,
   },
   cardTitle: {
     fontSize: 10, color: Colors.textMuted,
-    fontWeight: FontWeight.bold, letterSpacing: 1.5,
+    fontWeight: FontWeight.bold, letterSpacing: 1.2,
     textTransform: "uppercase", marginBottom: Spacing.md,
   },
   input: {
     backgroundColor: Colors.bgInput, borderRadius: Radius.md,
     borderWidth: 1, borderColor: Colors.border, color: Colors.textPrimary,
-    fontSize: FontSize.md, paddingHorizontal: Spacing.md, paddingVertical: 12,
+    fontSize: FontSize.sm, paddingHorizontal: Spacing.md, paddingVertical: 12,
     marginBottom: 8,
   },
   row: { flexDirection: "row" },
   toggleRow: { flexDirection: "row", gap: 8, marginVertical: Spacing.sm },
   toggleBtn: {
-    flex: 1, paddingVertical: 12, borderRadius: Radius.md,
-    borderWidth: 1, borderColor: Colors.border, alignItems: "center",
+    flex: 1, paddingVertical: 10, borderRadius: Radius.md,
+    borderWidth: 1.5, borderColor: Colors.border, alignItems: "center",
     backgroundColor: Colors.bgInput,
   },
-  toggleText: { color: Colors.textSecondary, fontSize: FontSize.sm },
+  toggleText: { color: Colors.textSecondary, fontSize: FontSize.xs, fontWeight: FontWeight.semibold },
   addBtn: {
     backgroundColor: Colors.green, borderRadius: Radius.md,
-    paddingVertical: 16, alignItems: "center", marginTop: Spacing.md,
+    paddingVertical: 14, alignItems: "center", marginTop: Spacing.md,
+    shadowColor: Colors.green, shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.2, shadowRadius: 6, elevation: 2,
   },
-  addBtnText: { color: "#000", fontSize: FontSize.md, fontWeight: FontWeight.bold },
+  addBtnText: { color: Colors.textInverse, fontSize: FontSize.sm, fontWeight: FontWeight.bold },
   sectionLabel: { fontSize: 10, color: Colors.textMuted, fontWeight: FontWeight.bold, letterSpacing: 1.5, marginBottom: Spacing.sm },
-  empty: { alignItems: "center", paddingVertical: Spacing.xl },
-  emptyText: { color: Colors.textMuted, fontSize: FontSize.md },
+  empty: {
+    alignItems: "center", paddingVertical: Spacing.xl,
+    backgroundColor: Colors.bgCard, borderRadius: Radius.xl,
+    borderWidth: 1, borderColor: Colors.border,
+  },
+  emptyEmoji: { fontSize: 32, marginBottom: 8 },
+  emptyText: { color: Colors.textMuted, fontSize: FontSize.sm },
   splitItem: {
     flexDirection: "row", alignItems: "center",
-    backgroundColor: Colors.bgCard, borderRadius: Radius.md,
+    backgroundColor: Colors.bgCard, borderRadius: Radius.lg,
     borderWidth: 1, borderColor: Colors.border,
     marginBottom: 8, overflow: "hidden",
+    shadowColor: "#0F172A", shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.03, shadowRadius: 6, elevation: 1,
   },
-  accentBar: { width: 3, alignSelf: "stretch" },
+  accentBar: { width: 4, alignSelf: "stretch" },
   splitDetails: { flex: 1, paddingVertical: 14, paddingHorizontal: 12 },
-  splitDesc: { color: Colors.textPrimary, fontSize: FontSize.md, fontWeight: FontWeight.semibold, letterSpacing: -0.2 },
-  splitMeta: { color: Colors.textMuted, fontSize: 10, marginTop: 4 },
+  splitDesc: { color: Colors.textPrimary, fontSize: FontSize.sm, fontWeight: FontWeight.semibold },
+  splitMeta: { color: Colors.textSecondary, fontSize: 11, marginTop: 3 },
   splitAmountCol: { alignItems: "flex-end", gap: 6, paddingRight: 12, paddingVertical: 10 },
-  splitAmount: { fontSize: FontSize.md, fontWeight: FontWeight.bold, letterSpacing: -0.3 },
+  splitAmount: { fontSize: FontSize.sm, fontWeight: FontWeight.bold },
   settleBtn: {
     backgroundColor: Colors.bgInput, borderWidth: 1, borderColor: Colors.border,
     borderRadius: Radius.md, paddingHorizontal: 12, paddingVertical: 4,
   },
-  settleText: { color: Colors.textSecondary, fontSize: FontSize.xs, fontWeight: FontWeight.semibold },
+  settleText: { color: Colors.textPrimary, fontSize: FontSize.xs, fontWeight: FontWeight.semibold },
 });
-

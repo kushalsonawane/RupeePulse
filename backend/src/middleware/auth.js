@@ -1,6 +1,8 @@
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 
+const JWT_SECRET = process.env.JWT_SECRET || "rupeepulse_default_jwt_secret_key_12345";
+
 const protect = async (req, res, next) => {
   let token;
 
@@ -12,15 +14,25 @@ const protect = async (req, res, next) => {
   }
 
   if (!token) {
-    return res.status(401).json({ message: "Not authorized, no token" });
+    return res.status(401).json({ error: "NO_TOKEN", message: "Not authorized, no token provided" });
   }
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = await User.findById(decoded.id).select("-password");
+    const decoded = jwt.verify(token, JWT_SECRET);
+    const user = await User.findById(decoded.id).select("-password");
+    if (!user) {
+      return res.status(401).json({ error: "USER_NOT_FOUND", message: "User account no longer exists" });
+    }
+    req.user = user;
     next();
   } catch (error) {
-    return res.status(401).json({ message: "Not authorized, token invalid" });
+    if (error.name === "TokenExpiredError") {
+      return res.status(401).json({
+        error: "TOKEN_EXPIRED",
+        message: "Your session has expired. Please log in again.",
+      });
+    }
+    return res.status(401).json({ error: "INVALID_TOKEN", message: "Not authorized, invalid token" });
   }
 };
 

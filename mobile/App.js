@@ -1,8 +1,12 @@
-import React, { useEffect } from "react";
-import { NavigationContainer } from "@react-navigation/native";
+import React, { useEffect, useRef, useState } from "react";
+import {
+  NavigationContainer,
+} from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
-import { View, Text, ActivityIndicator, StyleSheet, Platform } from "react-native";
+import {
+  View, Text, Animated, StyleSheet, Platform, Image, Easing,
+} from "react-native";
 import { Feather } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -10,22 +14,255 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AuthProvider, useAuth } from "./src/context/AuthContext";
 import { initDB } from "./src/services/localDB";
 
-// Screens
 import LoginScreen from "./src/screens/auth/LoginScreen";
 import RegisterScreen from "./src/screens/auth/RegisterScreen";
 import DashboardScreen from "./src/screens/main/DashboardScreen";
 import TransactionsScreen from "./src/screens/main/TransactionsScreen";
-import AnalyticsScreen from "./src/screens/main/AnalyticsScreen";
-import SplitwiseScreen from "./src/screens/main/SplitwiseScreen";
-import FixedExpensesScreen from "./src/screens/main/FixedExpensesScreen";
-import SettingsScreen from "./src/screens/main/SettingsScreen";
+import InsightsScreen from "./src/screens/main/InsightsScreen";
+import BillsScreen from "./src/screens/main/BillsScreen";
+import MoreScreen from "./src/screens/main/MoreScreen";
+import DetectionHealthScreen from "./src/screens/main/DetectionHealthScreen";
 
-import { Colors, Radius, FontSize, FontWeight } from "./src/constants/theme";
+import { Colors, FontSize, FontWeight, Radius } from "./src/constants/theme";
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
 
-// Bottom tab navigator for main app screens
+// ── Animated Branded Splash Screen (Matches Preview Card Layout) ──────────────
+function SplashScreen({ isReady, onFinish }) {
+  const cardScale = useRef(new Animated.Value(0.85)).current;
+  const cardOpacity = useRef(new Animated.Value(0)).current;
+  const progressAnim = useRef(new Animated.Value(0)).current;
+  const screenFade = useRef(new Animated.Value(1)).current;
+
+  // Bouncing dots
+  const dot1 = useRef(new Animated.Value(0)).current;
+  const dot2 = useRef(new Animated.Value(0)).current;
+  const dot3 = useRef(new Animated.Value(0)).current;
+
+  const [minTimeElapsed, setMinTimeElapsed] = useState(false);
+
+  useEffect(() => {
+    // 1. Entrance animation for the center squircle card
+    Animated.parallel([
+      Animated.spring(cardScale, {
+        toValue: 1,
+        tension: 70,
+        friction: 7,
+        useNativeDriver: true,
+      }),
+      Animated.timing(cardOpacity, {
+        toValue: 1,
+        duration: 400,
+        useNativeDriver: true,
+      }),
+      Animated.timing(progressAnim, {
+        toValue: 1,
+        duration: 1600,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: false,
+      }),
+    ]).start();
+
+    // 2. Continuous dot bouncing
+    const bounce = (anim, delay) =>
+      Animated.loop(
+        Animated.sequence([
+          Animated.delay(delay),
+          Animated.timing(anim, { toValue: -5, duration: 240, useNativeDriver: true }),
+          Animated.timing(anim, { toValue: 0, duration: 240, useNativeDriver: true }),
+        ])
+      );
+
+    const b1 = bounce(dot1, 0);
+    const b2 = bounce(dot2, 120);
+    const b3 = bounce(dot3, 240);
+    b1.start();
+    b2.start();
+    b3.start();
+
+    const timer = setTimeout(() => {
+      setMinTimeElapsed(true);
+    }, 1600);
+
+    return () => {
+      clearTimeout(timer);
+      b1.stop();
+      b2.stop();
+      b3.stop();
+    };
+  }, []);
+
+  // When both minimum display time AND background tasks are ready, transition smoothly
+  useEffect(() => {
+    if (minTimeElapsed && isReady) {
+      Animated.timing(screenFade, {
+        toValue: 0,
+        duration: 350,
+        easing: Easing.ease,
+        useNativeDriver: true,
+      }).start(() => {
+        onFinish();
+      });
+    }
+  }, [minTimeElapsed, isReady, onFinish]);
+
+  const progressWidth = progressAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ["0%", "100%"],
+  });
+
+  return (
+    <Animated.View style={[splashStyles.root, { opacity: screenFade }]}>
+      <StatusBar style="dark" backgroundColor={Colors.bg} />
+
+      <View style={splashStyles.center}>
+        {/* Elevated Rounded White Squircle Card (Exact match to preview image) */}
+        <Animated.View
+          style={[
+            splashStyles.splashCard,
+            {
+              opacity: cardOpacity,
+              transform: [{ scale: cardScale }],
+            },
+          ]}
+        >
+          {/* Logo Badge */}
+          <View style={splashStyles.logoBadge}>
+            <Text style={splashStyles.logoSymbol}>₹</Text>
+          </View>
+
+          {/* App Title & Tagline */}
+          <Text style={splashStyles.appName}>RupeePulse</Text>
+          <Text style={splashStyles.tagline}>Smart Expense Intelligence</Text>
+
+          {/* Slim Progress Bar */}
+          <View style={splashStyles.progressBarBg}>
+            <Animated.View
+              style={[splashStyles.progressBarFill, { width: progressWidth }]}
+            />
+          </View>
+
+          {/* Bouncing Indicator Dots */}
+          <View style={splashStyles.dotsRow}>
+            {[dot1, dot2, dot3].map((anim, i) => (
+              <Animated.View
+                key={i}
+                style={[splashStyles.dot, { transform: [{ translateY: anim }] }]}
+              />
+            ))}
+          </View>
+        </Animated.View>
+      </View>
+
+      {/* Footer Branding */}
+      <View style={splashStyles.footer}>
+        <Text style={splashStyles.footerText}>Secure • Offline-First • Fast</Text>
+      </View>
+    </Animated.View>
+  );
+}
+
+const splashStyles = StyleSheet.create({
+  root: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: Colors.bg,
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 50,
+    zIndex: 999,
+  },
+  center: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    width: "100%",
+    paddingHorizontal: 20,
+  },
+  splashCard: {
+    width: "86%",
+    maxWidth: 310,
+    backgroundColor: Colors.bgCard,
+    borderRadius: 32,
+    paddingVertical: 38,
+    paddingHorizontal: 28,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: Colors.border,
+    shadowColor: "#0F172A",
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.08,
+    shadowRadius: 24,
+    elevation: 8,
+  },
+  logoBadge: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: Colors.primary,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 16,
+    shadowColor: Colors.primary,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.35,
+    shadowRadius: 12,
+    elevation: 6,
+  },
+  logoSymbol: {
+    fontSize: 34,
+    color: Colors.amber,
+    fontWeight: FontWeight.bold,
+  },
+  appName: {
+    fontSize: 26,
+    color: Colors.textPrimary,
+    fontWeight: "800",
+    letterSpacing: -0.6,
+  },
+  tagline: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+    marginTop: 4,
+    marginBottom: 22,
+    letterSpacing: 0.1,
+  },
+  progressBarBg: {
+    width: 170,
+    height: 5,
+    backgroundColor: "#EAEBF0",
+    borderRadius: Radius.full,
+    overflow: "hidden",
+  },
+  progressBarFill: {
+    height: "100%",
+    backgroundColor: Colors.primary,
+    borderRadius: Radius.full,
+  },
+  dotsRow: {
+    flexDirection: "row",
+    gap: 6,
+    marginTop: 14,
+    alignItems: "center",
+  },
+  dot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: Colors.lavender,
+  },
+  footer: {
+    alignItems: "center",
+  },
+  footerText: {
+    fontSize: FontSize.xs,
+    color: Colors.textMuted,
+    letterSpacing: 0.5,
+    fontWeight: FontWeight.medium,
+  },
+});
+
+// ── Bottom Tabs ────────────────────────────────────────────────────────────────
 function MainTabs() {
   return (
     <Tab.Navigator
@@ -35,16 +272,22 @@ function MainTabs() {
           backgroundColor: Colors.bgCard,
           borderTopColor: Colors.border,
           borderTopWidth: 1,
-          height: 60,
-          paddingBottom: 8,
-          paddingTop: 6,
+          height: Platform.OS === "ios" ? 84 : 64,
+          paddingBottom: Platform.OS === "ios" ? 22 : 10,
+          paddingTop: 8,
+          shadowColor: Colors.primary,
+          shadowOffset: { width: 0, height: -3 },
+          shadowOpacity: 0.05,
+          shadowRadius: 8,
+          elevation: 6,
         },
-        tabBarActiveTintColor: Colors.green,
+        tabBarActiveTintColor: Colors.primary,
         tabBarInactiveTintColor: Colors.textMuted,
         tabBarLabelStyle: {
           fontSize: 10,
-          fontWeight: FontWeight.medium,
-          letterSpacing: 0.2,
+          fontWeight: "600",
+          letterSpacing: 0.3,
+          marginTop: 2,
         },
       }}
     >
@@ -52,9 +295,9 @@ function MainTabs() {
         name="Dashboard"
         component={DashboardScreen}
         options={{
-          tabBarLabel: "Dashboard",
-          tabBarIcon: ({ color }) => (
-            <Feather name="home" size={20} color={color} />
+          tabBarLabel: "Home",
+          tabBarIcon: ({ color, focused }) => (
+            <Feather name="home" size={focused ? 22 : 20} color={color} />
           ),
         }}
       />
@@ -62,39 +305,39 @@ function MainTabs() {
         name="Transactions"
         component={TransactionsScreen}
         options={{
-          tabBarLabel: "Transactions",
-          tabBarIcon: ({ color }) => (
-            <Feather name="list" size={20} color={color} />
+          tabBarLabel: "Txns",
+          tabBarIcon: ({ color, focused }) => (
+            <Feather name="list" size={focused ? 22 : 20} color={color} />
           ),
         }}
       />
       <Tab.Screen
-        name="Analytics"
-        component={AnalyticsScreen}
+        name="Insights"
+        component={InsightsScreen}
         options={{
-          tabBarLabel: "Analytics",
-          tabBarIcon: ({ color }) => (
-            <Feather name="pie-chart" size={20} color={color} />
+          tabBarLabel: "Insights",
+          tabBarIcon: ({ color, focused }) => (
+            <Feather name="bar-chart-2" size={focused ? 22 : 20} color={color} />
           ),
         }}
       />
       <Tab.Screen
-        name="Splitwise"
-        component={SplitwiseScreen}
+        name="Bills"
+        component={BillsScreen}
         options={{
-          tabBarLabel: "Splitwise",
-          tabBarIcon: ({ color }) => (
-            <Feather name="users" size={20} color={color} />
+          tabBarLabel: "Bills",
+          tabBarIcon: ({ color, focused }) => (
+            <Feather name="calendar" size={focused ? 22 : 20} color={color} />
           ),
         }}
       />
       <Tab.Screen
-        name="Fixed"
-        component={FixedExpensesScreen}
+        name="More"
+        component={MoreScreen}
         options={{
-          tabBarLabel: "Fixed/EMI",
-          tabBarIcon: ({ color }) => (
-            <Feather name="calendar" size={20} color={color} />
+          tabBarLabel: "More",
+          tabBarIcon: ({ color, focused }) => (
+            <Feather name="grid" size={focused ? 22 : 20} color={color} />
           ),
         }}
       />
@@ -102,28 +345,17 @@ function MainTabs() {
   );
 }
 
-// Root navigator decides: show auth screens or main app
+// ── Root Navigator ─────────────────────────────────────────────────────────────
 function RootNavigator() {
-  const { user, loading } = useAuth();
-
-  if (loading) {
-    return (
-      <View style={styles.loadingContainer}>
-        <View style={styles.loadingBrand}>
-          <Text style={styles.loadingRupee}>₹</Text>
-          <Text style={styles.loadingTitle}>RupeePulse</Text>
-        </View>
-        <ActivityIndicator color={Colors.green} style={{ marginTop: 32 }} size="small" />
-      </View>
-    );
-  }
+  const { user } = useAuth();
 
   return (
-    <Stack.Navigator screenOptions={{ headerShown: false }}>
+    <Stack.Navigator screenOptions={{ headerShown: false, animation: "fade" }}>
       {user ? (
         <>
           <Stack.Screen name="Main" component={MainTabs} />
-          <Stack.Screen name="Settings" component={SettingsScreen} />
+          <Stack.Screen name="DetectionHealth" component={DetectionHealthScreen} />
+          <Stack.Screen name="Settings" component={MoreScreen} />
         </>
       ) : (
         <>
@@ -135,45 +367,50 @@ function RootNavigator() {
   );
 }
 
-export default function App() {
+// ── App Content Wrapper ─────────────────────────────────────────────────────────
+function AppContent() {
+  const { loading: authLoading } = useAuth();
+  const [dbReady, setDbReady] = useState(false);
+  const [splashFinished, setSplashFinished] = useState(false);
+
   useEffect(() => {
-    // Initialize SQLite tables on first launch
-    initDB().catch((e) => console.log("DB init error:", e));
+    initDB()
+      .then(() => setDbReady(true))
+      .catch((e) => {
+        console.log("DB init error:", e);
+        setDbReady(true);
+      });
   }, []);
 
+  const appReady = dbReady && !authLoading;
+
+  return (
+    <View style={{ flex: 1, backgroundColor: Colors.bg }}>
+      <StatusBar style="dark" backgroundColor={Colors.bg} />
+      {dbReady && !authLoading ? (
+        <NavigationContainer>
+          <RootNavigator />
+        </NavigationContainer>
+      ) : null}
+
+      {/* Splash Screen overlays until animations + auth & DB initialization complete */}
+      {!splashFinished && (
+        <SplashScreen
+          isReady={appReady}
+          onFinish={() => setSplashFinished(true)}
+        />
+      )}
+    </View>
+  );
+}
+
+// ── App Root ───────────────────────────────────────────────────────────────────
+export default function App() {
   return (
     <SafeAreaProvider>
       <AuthProvider>
-        <NavigationContainer>
-          <StatusBar style="light" backgroundColor={Colors.bg} />
-          <RootNavigator />
-        </NavigationContainer>
+        <AppContent />
       </AuthProvider>
     </SafeAreaProvider>
   );
 }
-
-const styles = StyleSheet.create({
-  loadingContainer: {
-    flex: 1,
-    backgroundColor: Colors.bg,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  loadingBrand: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  loadingRupee: {
-    fontSize: 36,
-    color: Colors.green,
-    fontWeight: FontWeight.bold,
-  },
-  loadingTitle: {
-    fontSize: FontSize.xxl,
-    color: Colors.textPrimary,
-    fontWeight: FontWeight.bold,
-    letterSpacing: -0.5,
-  },
-});

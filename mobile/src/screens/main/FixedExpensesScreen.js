@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from "react";
+﻿import React, { useEffect, useState, useCallback } from "react";
 import {
   View,
   Text,
@@ -7,11 +7,18 @@ import {
   TextInput,
   TouchableOpacity,
   Alert,
+  StatusBar,
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { Colors, Spacing, Radius, FontSize, FontWeight, CategoryConfig } from "../../constants/theme";
 import { Feather } from "@expo/vector-icons";
-import { getFixedExpenses, insertFixedExpense, markFixedExpensePaid, deleteFixedExpense, insertTransaction } from "../../services/localDB";
+import {
+  getFixedExpenses,
+  insertFixedExpense,
+  markFixedExpensePaid,
+  deleteFixedExpense,
+  insertTransaction,
+} from "../../services/localDB";
 
 export default function FixedExpensesScreen() {
   const [expenses, setExpenses] = useState([]);
@@ -73,7 +80,7 @@ export default function FixedExpensesScreen() {
 
     Alert.alert(
       "Pay Bill",
-      `Log payment of ₹${item.amount} for ${item.name}?`,
+      `Log payment of ₹${item.amount.toLocaleString("en-IN")} for ${item.name}?`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -133,7 +140,9 @@ export default function FixedExpensesScreen() {
   });
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <ScrollView style={styles.container} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <StatusBar barStyle={Colors.statusBarStyle} backgroundColor={Colors.bg} />
+
       <View style={styles.header}>
         <Text style={styles.title}>Bills & EMIs</Text>
         <Text style={styles.subtitle}>Track and manage recurring payments</Text>
@@ -143,13 +152,13 @@ export default function FixedExpensesScreen() {
       {upcomingBills.length > 0 && (
         <View style={styles.alertCard}>
           <View style={{ flexDirection: "row", alignItems: "center", marginBottom: Spacing.sm }}>
-            <Feather name="bell" size={14} color={Colors.red} style={{ marginRight: 6 }} />
+            <Feather name="bell" size={16} color={Colors.red} style={{ marginRight: 8 }} />
             <Text style={styles.alertHeader}>UPCOMING DUES</Text>
           </View>
           {upcomingBills.map((bill) => (
             <View key={bill.id} style={styles.alertRow}>
               <Text style={styles.alertText} numberOfLines={1}>
-                {bill.name.toLowerCase()} due on the {bill.due_date}th (₹{bill.amount.toLocaleString("en-IN")})
+                {bill.name} due on the {bill.due_date}th (₹{bill.amount.toLocaleString("en-IN")})
               </Text>
               <TouchableOpacity onPress={() => handlePay(bill)} style={styles.alertPayBtn} activeOpacity={0.7}>
                 <Text style={styles.alertPayText}>Pay</Text>
@@ -161,7 +170,7 @@ export default function FixedExpensesScreen() {
 
       {/* Add New Fixed Expense Card */}
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>new recurring bill / emi</Text>
+        <Text style={styles.cardTitle}>NEW RECURRING BILL / EMI</Text>
         <TextInput
           style={styles.input}
           placeholder="Bill Title (e.g. Rent, Netflix, Car Loan)"
@@ -188,77 +197,72 @@ export default function FixedExpensesScreen() {
           />
         </View>
 
-        {/* Category Picker */}
-        <Text style={styles.pickerLabel}>select category</Text>
+        <Text style={styles.pickerLabel}>Category</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.pickerRow}>
           {Object.entries(CategoryConfig).map(([key, config]) => {
             const isSelected = selectedCategory === key;
             return (
               <TouchableOpacity
                 key={key}
-                style={[
-                  styles.pickerChip,
-                  isSelected && {
-                    backgroundColor: config.bg,
-                    borderColor: config.color,
-                  },
-                ]}
+                style={[styles.pickerChip, isSelected && styles.pickerChipSelected]}
                 onPress={() => setSelectedCategory(key)}
               >
-                <View style={{ flexDirection: "row", alignItems: "center" }}>
-                  <Feather name={config.icon} size={14} color={selectedCategory === key ? config.color : Colors.textSecondary} style={{ marginRight: 6 }} />
-                  <Text style={[styles.pickerChipText, selectedCategory === key && { color: config.color, fontWeight: FontWeight.bold }]}>
-                    {config.label.split(" ")[0].toLowerCase()}
-                  </Text>
-                </View>
+                <Text style={styles.pickerEmoji}>{config.emoji}</Text>
+                <Text style={[styles.pickerChipText, isSelected && styles.pickerChipTextSelected]}>
+                  {config.label}
+                </Text>
               </TouchableOpacity>
             );
           })}
         </ScrollView>
 
-        <TouchableOpacity style={styles.addBtn} onPress={handleAddExpense} activeOpacity={0.8}>
-          <Text style={styles.addBtnText}>Save recurring bill</Text>
+        <TouchableOpacity style={styles.addBtn} onPress={handleAddExpense} activeOpacity={0.85}>
+          <Text style={styles.addBtnText}>Save Recurring Bill</Text>
         </TouchableOpacity>
       </View>
 
-      {/* Expenses List */}
-      <Text style={styles.sectionLabel}>RECURRING BILLS</Text>
+      {/* List of Fixed Expenses */}
+      <Text style={styles.sectionLabel}>YOUR RECURRING BILLS</Text>
       {expenses.length === 0 ? (
         <View style={styles.empty}>
-          <Text style={styles.emptyText}>No recurring expenses added yet.</Text>
+          <Text style={styles.emptyEmoji}>📅</Text>
+          <Text style={styles.emptyText}>No recurring bills added yet</Text>
         </View>
       ) : (
         expenses.map((item) => {
-          const isPaidThisMonth = item.last_paid_month === currentMonthStr;
           const config = CategoryConfig[item.category] || CategoryConfig.others;
+          const isPaid = item.last_paid_month === currentMonthStr;
+
           return (
             <View key={item.id} style={styles.expenseItem}>
-              <View style={[styles.accentBar, { backgroundColor: config.color }]} />
+              <View style={[styles.accentBar, { backgroundColor: isPaid ? Colors.green : Colors.amber }]} />
               <View style={[styles.iconBubble, { backgroundColor: config.bg }]}>
-                <Feather name={config.icon} size={18} color={config.color} />
+                <Text style={styles.icon}>{config.emoji}</Text>
               </View>
               <View style={styles.expenseDetails}>
-                <Text style={styles.expenseName} numberOfLines={1}>{item.name}</Text>
+                <Text style={styles.expenseName}>{item.name}</Text>
                 <Text style={styles.expenseMeta}>
-                  Due day {item.due_date} of month
+                  Due on the {item.due_date}th of every month
                 </Text>
               </View>
               <View style={styles.expenseActions}>
-                <Text style={styles.expenseAmount}>
-                  ₹{item.amount.toLocaleString("en-IN")}
-                </Text>
+                <Text style={styles.expenseAmount}>₹{item.amount.toLocaleString("en-IN")}</Text>
                 <View style={styles.btnRow}>
-                  {isPaidThisMonth ? (
+                  {isPaid ? (
                     <View style={styles.paidBadge}>
-                      <Text style={styles.paidText}>Paid ✓</Text>
+                      <Text style={styles.paidText}>Paid</Text>
                     </View>
                   ) : (
-                    <TouchableOpacity onPress={() => handlePay(item)} style={styles.payBtn} activeOpacity={0.7}>
+                    <TouchableOpacity
+                      onPress={() => handlePay(item)}
+                      style={styles.payBtn}
+                      activeOpacity={0.8}
+                    >
                       <Text style={styles.payBtnText}>Pay</Text>
                     </TouchableOpacity>
                   )}
-                  <TouchableOpacity onPress={() => handleDelete(item.id)} style={styles.deleteBtn}>
-                    <Text style={styles.deleteText}>✕</Text>
+                  <TouchableOpacity onPress={() => handleDelete(item.id)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                    <Feather name="trash-2" size={16} color={Colors.textMuted} />
                   </TouchableOpacity>
                 </View>
               </View>
@@ -276,65 +280,77 @@ const styles = StyleSheet.create({
   header: { marginBottom: Spacing.lg },
   title: {
     fontSize: FontSize.xxl, color: Colors.textPrimary,
-    fontWeight: FontWeight.black, letterSpacing: -1,
+    fontWeight: FontWeight.bold, letterSpacing: -0.6,
   },
-  subtitle: { fontSize: FontSize.xs, color: Colors.textMuted, marginTop: 2, textTransform: "uppercase", letterSpacing: 0.5 },
+  subtitle: { fontSize: FontSize.xs, color: Colors.textSecondary, marginTop: 2 },
   alertCard: {
     backgroundColor: Colors.redDim, borderRadius: Radius.xl,
-    borderWidth: 1, borderColor: "rgba(255,77,109,0.2)",
+    borderWidth: 1, borderColor: Colors.redBorder,
     padding: Spacing.md, marginBottom: Spacing.lg,
   },
-  alertHeader: { color: Colors.red, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1, marginBottom: Spacing.sm },
+  alertHeader: { color: Colors.red, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1 },
   alertRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 6 },
   alertText: { color: Colors.textPrimary, fontSize: FontSize.sm, flex: 1, marginRight: Spacing.sm },
   alertPayBtn: { backgroundColor: Colors.red, borderRadius: Radius.md, paddingHorizontal: 12, paddingVertical: 5 },
-  alertPayText: { color: "#000", fontSize: FontSize.xs, fontWeight: FontWeight.bold },
+  alertPayText: { color: Colors.textInverse, fontSize: FontSize.xs, fontWeight: FontWeight.bold },
   card: {
     backgroundColor: Colors.bgCard, borderRadius: Radius.xl,
     borderWidth: 1, borderColor: Colors.border,
     padding: Spacing.lg, marginBottom: Spacing.lg,
+    shadowColor: "#0F172A", shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05, shadowRadius: 10, elevation: 2,
   },
   cardTitle: {
     fontSize: 10, color: Colors.textMuted,
-    fontWeight: FontWeight.bold, letterSpacing: 1.5,
+    fontWeight: FontWeight.bold, letterSpacing: 1.2,
     textTransform: "uppercase", marginBottom: Spacing.md,
   },
   input: {
     backgroundColor: Colors.bgInput, borderRadius: Radius.md,
     borderWidth: 1, borderColor: Colors.border, color: Colors.textPrimary,
-    fontSize: FontSize.md, paddingHorizontal: Spacing.md, paddingVertical: 12,
+    fontSize: FontSize.sm, paddingHorizontal: Spacing.md, paddingVertical: 12,
     marginBottom: 8,
   },
   row: { flexDirection: "row" },
   pickerLabel: {
-    color: Colors.textMuted,
-    fontSize: 10,
-    textTransform: "uppercase",
-    fontWeight: FontWeight.bold,
-    letterSpacing: 0.5,
-    marginTop: Spacing.sm,
+    color: Colors.textMuted, fontSize: 10,
+    textTransform: "uppercase", fontWeight: FontWeight.bold,
+    letterSpacing: 0.5, marginTop: Spacing.sm,
   },
   pickerRow: { flexDirection: "row", marginVertical: Spacing.sm },
   pickerChip: {
+    flexDirection: "row", alignItems: "center",
     backgroundColor: Colors.bgInput, borderWidth: 1, borderColor: Colors.border,
     borderRadius: Radius.full, paddingHorizontal: 12, paddingVertical: 7, marginRight: 8,
   },
+  pickerChipSelected: { backgroundColor: Colors.greenDim, borderColor: Colors.green },
+  pickerEmoji: { fontSize: 14, marginRight: 5 },
   pickerChipText: { color: Colors.textSecondary, fontSize: FontSize.xs },
+  pickerChipTextSelected: { color: Colors.green, fontWeight: FontWeight.bold },
   addBtn: {
     backgroundColor: Colors.green, borderRadius: Radius.md,
-    paddingVertical: 16, alignItems: "center", marginTop: Spacing.md,
+    paddingVertical: 14, alignItems: "center", marginTop: Spacing.md,
+    shadowColor: Colors.green, shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.2, shadowRadius: 6, elevation: 2,
   },
-  addBtnText: { color: "#000", fontSize: FontSize.md, fontWeight: FontWeight.bold },
+  addBtnText: { color: Colors.textInverse, fontSize: FontSize.sm, fontWeight: FontWeight.bold },
   sectionLabel: { fontSize: 10, color: Colors.textMuted, fontWeight: FontWeight.bold, letterSpacing: 1.5, marginBottom: Spacing.sm },
-  empty: { alignItems: "center", paddingVertical: Spacing.xl },
-  emptyText: { color: Colors.textMuted, fontSize: FontSize.md },
+  empty: {
+    alignItems: "center", paddingVertical: Spacing.xl,
+    backgroundColor: Colors.bgCard, borderRadius: Radius.xl,
+    borderWidth: 1, borderColor: Colors.border,
+  },
+  emptyEmoji: { fontSize: 32, marginBottom: 8 },
+  emptyText: { color: Colors.textMuted, fontSize: FontSize.sm },
   expenseItem: {
     flexDirection: "row", alignItems: "center",
-    backgroundColor: Colors.bgCard, borderRadius: Radius.md,
+    backgroundColor: Colors.bgCard, borderRadius: Radius.lg,
     borderWidth: 1, borderColor: Colors.border,
     marginBottom: 8, overflow: "hidden",
+    shadowColor: "#0F172A", shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.03, shadowRadius: 6, elevation: 1,
   },
-  accentBar: { width: 3, alignSelf: "stretch" },
+  accentBar: { width: 4, alignSelf: "stretch" },
   iconBubble: {
     width: 40, height: 40, borderRadius: Radius.md,
     alignItems: "center", justifyContent: "center",
@@ -342,16 +358,13 @@ const styles = StyleSheet.create({
   },
   icon: { fontSize: 18 },
   expenseDetails: { flex: 1, paddingVertical: 14, paddingRight: 8 },
-  expenseName: { color: Colors.textPrimary, fontSize: FontSize.md, fontWeight: FontWeight.semibold, letterSpacing: -0.2 },
-  expenseMeta: { color: Colors.textMuted, fontSize: 10, marginTop: 4 },
+  expenseName: { color: Colors.textPrimary, fontSize: FontSize.sm, fontWeight: FontWeight.semibold },
+  expenseMeta: { color: Colors.textSecondary, fontSize: 11, marginTop: 3 },
   expenseActions: { alignItems: "flex-end", gap: 6, paddingRight: 12, paddingVertical: 10 },
-  expenseAmount: { color: Colors.textPrimary, fontSize: FontSize.md, fontWeight: FontWeight.bold, letterSpacing: -0.3 },
+  expenseAmount: { color: Colors.textPrimary, fontSize: FontSize.sm, fontWeight: FontWeight.bold },
   btnRow: { flexDirection: "row", gap: 8, alignItems: "center" },
-  paidBadge: { backgroundColor: Colors.greenDim, borderRadius: Radius.md, paddingHorizontal: 12, paddingVertical: 4 },
+  paidBadge: { backgroundColor: Colors.greenDim, borderRadius: Radius.md, paddingHorizontal: 10, paddingVertical: 4 },
   paidText: { color: Colors.green, fontSize: FontSize.xs, fontWeight: FontWeight.bold },
   payBtn: { backgroundColor: Colors.green, borderRadius: Radius.md, paddingHorizontal: 12, paddingVertical: 4 },
-  payBtnText: { color: "#000", fontSize: FontSize.xs, fontWeight: FontWeight.bold },
-  deleteBtn: { padding: 4, marginLeft: 4 },
-  deleteText: { color: Colors.textMuted, fontSize: FontSize.md },
+  payBtnText: { color: Colors.textInverse, fontSize: FontSize.xs, fontWeight: FontWeight.bold },
 });
-

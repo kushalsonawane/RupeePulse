@@ -1,5 +1,11 @@
-import React, { createContext, useContext, useEffect, useState } from "react";
-import { setAuthToken, apiLogin, apiRegister } from "../services/api";
+import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
+import {
+  setAuthToken,
+  apiLogin,
+  apiRegister,
+  initApiConfig,
+  setAuthExpiredListener,
+} from "../services/api";
 import {
   saveUserSession,
   loadUserSession,
@@ -10,7 +16,22 @@ const AuthContext = createContext(null);
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true); // Checking saved session
+  const [loading, setLoading] = useState(true);
+
+  const logout = useCallback(async () => {
+    setAuthToken(null);
+    await clearUserSession();
+    setUser(null);
+  }, []);
+
+  // Initialize API config and listen for auth expiration
+  useEffect(() => {
+    initApiConfig();
+    setAuthExpiredListener(() => {
+      console.log("Session expired. Logging out...");
+      logout();
+    });
+  }, [logout]);
 
   // On mount, restore session from local SQLite
   useEffect(() => {
@@ -48,19 +69,21 @@ export const AuthProvider = ({ children }) => {
     return userData;
   };
 
-  const logout = async () => {
-    setAuthToken(null);
-    await clearUserSession();
-    setUser(null);
-  };
-
   const updateUserBudgets = (budgets) => {
     setUser((prev) => ({ ...prev, budgets }));
   };
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, login, register, logout, updateUserBudgets }}
+      value={{
+        user,
+        setUser,
+        loading,
+        login,
+        register,
+        logout,
+        updateUserBudgets,
+      }}
     >
       {children}
     </AuthContext.Provider>

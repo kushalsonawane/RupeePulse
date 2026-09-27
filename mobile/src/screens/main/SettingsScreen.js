@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+﻿import React, { useState, useEffect, useCallback } from "react";
 import {
   View,
   Text,
@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   Alert,
   ActivityIndicator,
+  StatusBar,
 } from "react-native";
 import { useAuth } from "../../context/AuthContext";
 import { Colors, Spacing, Radius, FontSize, FontWeight, CategoryConfig } from "../../constants/theme";
@@ -102,42 +103,53 @@ export default function SettingsScreen({ navigation }) {
       await deleteCustomRule(id);
       loadSettingsData();
     } catch (e) {
-      Alert.alert("Error", "Could not delete rule.");
+      console.log("Delete rule error:", e);
     }
   };
 
+  const handleLogout = () => {
+    Alert.alert("Log Out", "Are you sure you want to log out of RupeePulse?", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Log Out", style: "destructive", onPress: logout },
+    ]);
+  };
+
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <ScrollView style={styles.container} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <StatusBar barStyle={Colors.statusBarStyle} backgroundColor={Colors.bg} />
+
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn} activeOpacity={0.7}>
-          <Text style={styles.backText}>← back</Text>
+        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
+          <Text style={styles.backText}>← Back</Text>
         </TouchableOpacity>
         <Text style={styles.title}>Settings</Text>
-        <Text style={styles.subtitle}>Configure budgets & categorization rules</Text>
+        <Text style={styles.subtitle}>Preferences & Custom Rules</Text>
       </View>
 
       {/* Profile Card */}
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>device profile</Text>
-        <Text style={styles.profileName}>{user?.name?.toLowerCase()}</Text>
-        <Text style={styles.profileEmail}>{user?.email}</Text>
-        <TouchableOpacity onPress={logout} style={styles.logoutBtn} activeOpacity={0.8}>
-          <Text style={styles.logoutText}>logout from device</Text>
+        <Text style={styles.cardTitle}>ACCOUNT</Text>
+        <Text style={styles.profileName}>{user?.name || "User"}</Text>
+        <Text style={styles.profileEmail}>{user?.email || "user@example.com"}</Text>
+        <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout} activeOpacity={0.85}>
+          <Text style={styles.logoutText}>Log Out</Text>
         </TouchableOpacity>
       </View>
 
-      {/* Budgets Card */}
+      {/* Monthly Budgets Card */}
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>category budget limits (₹)</Text>
+        <Text style={styles.cardTitle}>MONTHLY BUDGET LIMITS (₹)</Text>
+        <Text style={styles.sectionDesc}>
+          Set budget allocations for each category to track overspending warnings.
+        </Text>
+
         {Object.keys(budgets).map((category) => {
           const config = CategoryConfig[category] || CategoryConfig.others;
           return (
             <View key={category} style={styles.budgetRow}>
-              <View style={{ flexDirection: "row", alignItems: "center" }}>
-                <Feather name={config.icon} size={15} color={config.color} style={{ marginRight: 8 }} />
-                <Text style={styles.budgetLabel}>
-                  {config.label.toLowerCase()}
-                </Text>
+              <View style={styles.catMeta}>
+                <View style={[styles.colorDot, { backgroundColor: config.color }]} />
+                <Text style={styles.catLabel}>{config.label}</Text>
               </View>
               <TextInput
                 style={styles.budgetInput}
@@ -148,25 +160,25 @@ export default function SettingsScreen({ navigation }) {
             </View>
           );
         })}
-        <TouchableOpacity style={styles.saveBtn} onPress={handleSaveBudgets} activeOpacity={0.8}>
+        <TouchableOpacity style={styles.saveBtn} onPress={handleSaveBudgets} activeOpacity={0.85}>
           {savingBudgets ? (
-            <ActivityIndicator color="#000" size="small" />
+            <ActivityIndicator color={Colors.textInverse} size="small" />
           ) : (
-            <Text style={styles.saveBtnText}>Save budgets</Text>
+            <Text style={styles.saveBtnText}>Save Budgets</Text>
           )}
         </TouchableOpacity>
       </View>
 
       {/* Custom Rules Card */}
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>custom category rules</Text>
+        <Text style={styles.cardTitle}>CUSTOM CATEGORY RULES</Text>
         <Text style={styles.sectionDesc}>
-          Define custom keywords to override auto-categorization. If an SMS contains the keyword, it automatically assigns that category.
+          Define keywords to override auto-categorization. If an SMS contains the keyword, it automatically assigns that category.
         </Text>
 
         <TextInput
           style={styles.input}
-          placeholder="Keyword (e.g. Uber, Chai)"
+          placeholder="Merchant keyword (e.g. Uber, Chai, Zomato)"
           placeholderTextColor={Colors.textMuted}
           value={newKeyword}
           onChangeText={setNewKeyword}
@@ -189,9 +201,9 @@ export default function SettingsScreen({ navigation }) {
                 onPress={() => setSelectedCategory(key)}
               >
                 <View style={{ flexDirection: "row", alignItems: "center" }}>
-                  <Feather name={config.icon} size={14} color={selectedCategory === key ? config.color : Colors.textSecondary} style={{ marginRight: 6 }} />
-                  <Text style={[styles.pickerChipText, selectedCategory === key && { color: config.color, fontWeight: FontWeight.bold }]}>
-                    {config.label.split(" ")[0].toLowerCase()}
+                  <Text style={{ fontSize: 14, marginRight: 5 }}>{config.emoji}</Text>
+                  <Text style={[styles.pickerChipText, isSelected && { color: config.color, fontWeight: FontWeight.bold }]}>
+                    {config.label}
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -199,8 +211,8 @@ export default function SettingsScreen({ navigation }) {
           })}
         </ScrollView>
 
-        <TouchableOpacity style={styles.addBtn} onPress={handleAddRule} activeOpacity={0.8}>
-          <Text style={styles.addBtnText}>Add custom rule</Text>
+        <TouchableOpacity style={styles.addBtn} onPress={handleAddRule} activeOpacity={0.85}>
+          <Text style={styles.addBtnText}>Add Custom Rule</Text>
         </TouchableOpacity>
 
         {/* Existing Rules List */}
@@ -213,14 +225,12 @@ export default function SettingsScreen({ navigation }) {
                 <View key={rule.id} style={styles.ruleRow}>
                   <View style={styles.ruleMeta}>
                     <Text style={styles.ruleKeyword}>"{rule.keyword}"</Text>
-                    <Feather name="arrow-right" size={12} color={Colors.textMuted} style={{ marginHorizontal: 6 }} />
-                    <Feather name={config.icon} size={12} color={config.color} style={{ marginRight: 4 }} />
                     <Text style={[styles.ruleCategory, { color: config.color }]}>
-                      {config.label.toLowerCase()}
+                      → {config.label}
                     </Text>
                   </View>
                   <TouchableOpacity onPress={() => handleDeleteRule(rule.id)}>
-                    <Text style={styles.ruleDelete}>remove</Text>
+                    <Text style={styles.ruleDelete}>Remove</Text>
                   </TouchableOpacity>
                 </View>
               );
@@ -236,73 +246,84 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.bg },
   content: { paddingHorizontal: Spacing.md, paddingBottom: 120, paddingTop: 56 },
   header: { marginBottom: Spacing.lg },
-  backBtn: { marginBottom: Spacing.md },
+  backBtn: { marginBottom: Spacing.sm },
   backText: { color: Colors.green, fontSize: FontSize.sm, fontWeight: FontWeight.semibold },
   title: {
-    fontSize: FontSize.xl, color: Colors.textPrimary,
-    fontWeight: FontWeight.bold, letterSpacing: -0.5,
+    fontSize: FontSize.xxl, color: Colors.textPrimary,
+    fontWeight: FontWeight.bold, letterSpacing: -0.6,
   },
-  subtitle: { fontSize: FontSize.xs, color: Colors.textMuted, marginTop: 2, textTransform: "uppercase", letterSpacing: 0.5 },
+  subtitle: { fontSize: FontSize.xs, color: Colors.textSecondary, marginTop: 2 },
   card: {
     backgroundColor: Colors.bgCard, borderRadius: Radius.xl,
     borderWidth: 1, borderColor: Colors.border,
     padding: Spacing.lg, marginBottom: Spacing.md,
+    shadowColor: "#0F172A", shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05, shadowRadius: 10, elevation: 2,
   },
   cardTitle: {
     fontSize: 10, color: Colors.textMuted,
-    fontWeight: FontWeight.bold, letterSpacing: 1.5,
-    textTransform: "uppercase", marginBottom: Spacing.md,
+    fontWeight: FontWeight.bold, letterSpacing: 1.2,
+    textTransform: "uppercase", marginBottom: Spacing.sm,
   },
+  sectionDesc: { fontSize: FontSize.xs, color: Colors.textSecondary, lineHeight: 18, marginBottom: Spacing.md },
   profileName: { color: Colors.textPrimary, fontSize: FontSize.lg, fontWeight: FontWeight.bold },
-  profileEmail: { color: Colors.textMuted, fontSize: FontSize.sm, marginTop: 2, marginBottom: Spacing.md },
+  profileEmail: { color: Colors.textSecondary, fontSize: FontSize.sm, marginTop: 2, marginBottom: Spacing.md },
   logoutBtn: {
     backgroundColor: Colors.redDim, borderRadius: Radius.md,
-    borderWidth: 1, borderColor: Colors.red,
-    paddingVertical: 14, alignItems: "center",
+    borderWidth: 1, borderColor: Colors.redBorder,
+    paddingVertical: 12, alignItems: "center",
   },
-  logoutText: { color: Colors.red, fontSize: FontSize.xs, fontWeight: FontWeight.bold, textTransform: "uppercase", letterSpacing: 0.5 },
+  logoutText: { color: Colors.red, fontSize: FontSize.sm, fontWeight: FontWeight.bold },
   budgetRow: {
-    flexDirection: "row", justifyContent: "space-between", alignItems: "center",
-    marginBottom: Spacing.sm,
+    flexDirection: "row", justifyContent: "space-between",
+    alignItems: "center", paddingVertical: 10,
+    borderBottomWidth: 1, borderBottomColor: Colors.border,
   },
-  budgetLabel: { color: Colors.textSecondary, fontSize: FontSize.sm },
+  catMeta: { flexDirection: "row", alignItems: "center" },
+  colorDot: { width: 8, height: 8, borderRadius: 4, marginRight: 10 },
+  catLabel: { color: Colors.textPrimary, fontSize: FontSize.sm, fontWeight: FontWeight.medium },
   budgetInput: {
-    backgroundColor: Colors.bgInput, borderRadius: Radius.md,
-    borderWidth: 1, borderColor: Colors.border, color: Colors.textPrimary,
-    fontSize: FontSize.sm, paddingHorizontal: 12, paddingVertical: 6,
-    width: 100, textAlign: "right",
+    backgroundColor: Colors.bgInput, borderRadius: Radius.sm,
+    borderWidth: 1, borderColor: Colors.border,
+    color: Colors.textPrimary, fontSize: FontSize.sm,
+    fontWeight: FontWeight.bold, textAlign: "right",
+    paddingHorizontal: 12, paddingVertical: 6, minWidth: 90,
   },
   saveBtn: {
-    backgroundColor: Colors.green, borderRadius: Radius.sm,
-    paddingVertical: 15, alignItems: "center", marginTop: Spacing.md,
+    backgroundColor: Colors.green, borderRadius: Radius.md,
+    paddingVertical: 14, alignItems: "center", marginTop: Spacing.lg,
+    shadowColor: Colors.green, shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.2, shadowRadius: 6, elevation: 2,
   },
-  saveBtnText: { color: Colors.textInverse, fontSize: FontSize.md, fontWeight: FontWeight.bold },
-  sectionDesc: { color: Colors.textMuted, fontSize: FontSize.xs, lineHeight: 18, marginBottom: Spacing.md },
+  saveBtnText: { color: Colors.textInverse, fontSize: FontSize.sm, fontWeight: FontWeight.bold },
   input: {
     backgroundColor: Colors.bgInput, borderRadius: Radius.md,
     borderWidth: 1, borderColor: Colors.border, color: Colors.textPrimary,
-    fontSize: FontSize.md, paddingHorizontal: Spacing.md, paddingVertical: 12,
+    fontSize: FontSize.sm, paddingHorizontal: Spacing.md, paddingVertical: 12,
     marginBottom: 8,
   },
-  pickerRow: { flexDirection: "row", marginVertical: Spacing.sm },
+  pickerRow: { marginBottom: Spacing.md, paddingVertical: 4 },
   pickerChip: {
     backgroundColor: Colors.bgInput, borderWidth: 1, borderColor: Colors.border,
-    borderRadius: Radius.full, paddingHorizontal: 12, paddingVertical: 7, marginRight: 8,
+    borderRadius: Radius.full, paddingHorizontal: 12, paddingVertical: 8, marginRight: 8,
   },
   pickerChipText: { color: Colors.textSecondary, fontSize: FontSize.xs },
   addBtn: {
-    backgroundColor: Colors.green, borderRadius: Radius.sm,
-    paddingVertical: 15, alignItems: "center", marginTop: Spacing.md,
+    backgroundColor: Colors.green, borderRadius: Radius.md,
+    paddingVertical: 14, alignItems: "center",
+    shadowColor: Colors.green, shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.2, shadowRadius: 6, elevation: 2,
   },
-  addBtnText: { color: Colors.textInverse, fontSize: FontSize.md, fontWeight: FontWeight.bold },
-  rulesList: { marginTop: Spacing.lg, borderTopWidth: 1, borderTopColor: Colors.border, paddingTop: Spacing.md },
-  subCardTitle: { color: Colors.textPrimary, fontSize: FontSize.sm, fontWeight: FontWeight.bold, marginBottom: Spacing.sm },
+  addBtnText: { color: Colors.textInverse, fontSize: FontSize.sm, fontWeight: FontWeight.bold },
+  rulesList: { marginTop: Spacing.lg },
+  subCardTitle: { fontSize: FontSize.xs, color: Colors.textMuted, fontWeight: FontWeight.bold, marginBottom: 8 },
   ruleRow: {
-    flexDirection: "row", justifyContent: "space-between", alignItems: "center",
-    paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: Colors.border,
+    flexDirection: "row", justifyContent: "space-between",
+    alignItems: "center", paddingVertical: 8,
+    borderBottomWidth: 1, borderBottomColor: Colors.border,
   },
-  ruleMeta: { flexDirection: "row", alignItems: "center" },
-  ruleKeyword: { color: Colors.textPrimary, fontSize: FontSize.sm, fontWeight: FontWeight.semibold },
-  ruleCategory: { fontSize: FontSize.xs, marginLeft: 8 },
+  ruleMeta: { flexDirection: "row", alignItems: "center", gap: 8 },
+  ruleKeyword: { color: Colors.textPrimary, fontSize: FontSize.sm, fontWeight: FontWeight.bold },
+  ruleCategory: { fontSize: FontSize.xs },
   ruleDelete: { color: Colors.red, fontSize: FontSize.xs, fontWeight: FontWeight.semibold },
 });

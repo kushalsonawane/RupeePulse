@@ -6,15 +6,43 @@ const transactionSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       required: true,
+      index: true,
     },
-    // Core parsed fields from SMS
+    // Local unique identifier on client
+    localId: {
+      type: String,
+      required: true,
+    },
+    // Idempotency key for preventing duplicate inserts
+    idempotencyKey: {
+      type: String,
+      required: true,
+    },
+    // Deterministic hash fingerprint for deduplication
+    fingerprint: {
+      type: String,
+      default: "",
+    },
+    // Financial details
     amount: {
       type: Number,
       required: true,
     },
+    currency: {
+      type: String,
+      default: "INR",
+    },
     type: {
       type: String,
-      enum: ["debit", "credit"],
+      enum: [
+        "debit",
+        "credit",
+        "refund",
+        "reversal",
+        "cash_withdrawal",
+        "bill_payment",
+        "transfer",
+      ],
       required: true,
     },
     merchant: {
@@ -27,34 +55,69 @@ const transactionSchema = new mongoose.Schema(
       default: "Unknown",
       trim: true,
     },
-    // Auto-categorized
     category: {
       type: String,
       enum: ["food", "travel", "bills", "shopping", "entertainment", "others"],
       default: "others",
     },
-    // Original raw SMS text for reference
+    accountLast4: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+    upiId: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+    referenceNumber: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+    balanceAfter: {
+      type: Number,
+      default: null,
+    },
+    // Origin tracking: sms, manual, bill, split
+    source: {
+      type: String,
+      enum: ["sms", "manual", "bill", "split", "import"],
+      default: "manual",
+    },
+    // Raw SMS text (omitted or empty by default to prevent privacy leaks)
     rawSms: {
       type: String,
       default: "",
-    },
-    // Local device SQLite ID for deduplication during sync
-    localId: {
-      type: String,
-      required: true,
-      unique: true,
-    },
-    // Date of the transaction (from SMS or local time)
-    transactionDate: {
-      type: Date,
-      default: Date.now,
     },
     note: {
       type: String,
       default: "",
     },
+    transactionDate: {
+      type: Date,
+      default: Date.now,
+    },
+    confidence: {
+      type: String,
+      enum: ["high", "medium", "low"],
+      default: "high",
+    },
+    isEdited: {
+      type: Boolean,
+      default: false,
+    },
+    reviewRequired: {
+      type: Boolean,
+      default: false,
+    },
   },
   { timestamps: true }
 );
+
+// Compound unique indexes per user
+transactionSchema.index({ userId: 1, localId: 1 }, { unique: true });
+transactionSchema.index({ userId: 1, idempotencyKey: 1 }, { unique: true });
+transactionSchema.index({ userId: 1, transactionDate: -1 });
 
 module.exports = mongoose.model("Transaction", transactionSchema);
