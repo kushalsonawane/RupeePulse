@@ -1,0 +1,39 @@
+{
+  "expo": {
+    "name": "RupeePulse",
+    "slug": "rupeepulse",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.rupeepulse.app"
+    },
+    "android": {
+      "package": "com.rupeepulse.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#0D0E12",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "permissions": [
+        "android.permission.RECEIVE_SMS",
+        "android.permission.READ_SMS"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-sqlite",
+      "expo-font"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "fa031b04-902d-4473-aef2-bc61be411d27"
+      }
+    }
+  }
+}
