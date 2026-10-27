@@ -259,6 +259,18 @@ const PROVIDER_PROFILES = [
     senderPattern: /onecard/i,
     bodyPattern: /onecard/i,
   },
+  {
+    id: "fampay",
+    name: "FamPay",
+    senderPattern: /fampay|famapp/i,
+    bodyPattern: /fampay/i,
+  },
+  {
+    id: "fi",
+    name: "Fi Money",
+    senderPattern: /fimoney|fi\b/i,
+    bodyPattern: /fi\s*money/i,
+  },
 ];
 
 // Rejection Regexes

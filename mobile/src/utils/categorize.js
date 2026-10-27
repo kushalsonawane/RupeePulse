@@ -46,6 +46,11 @@ const CATEGORY_RULES = {
     "zomato live", "comedy", "event", "concert", "gaming", "steam",
     "xbox", "playstation", "google play games",
   ],
+  fintech: [
+    "fampay", "fi money", "jupiter", "onecard", "slice", "cred",
+    "niyo", "uni card", "lazypay", "simpl", "paytm postpaid",
+    "mobikwik", "freecharge",
+  ],
 };
 
 export const categorize = (merchant = "", rawSms = "", customRules = []) => {
@@ -90,5 +95,5 @@ export const categorize = (merchant = "", rawSms = "", customRules = []) => {
  * Get all available categories as array
  */
 export const getAllCategories = () => [
-  "food", "travel", "bills", "shopping", "entertainment", "others",
+  "food", "travel", "bills", "shopping", "entertainment", "fintech", "others",
 ];
