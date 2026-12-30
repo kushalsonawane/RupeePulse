@@ -12,7 +12,7 @@ jobs:
       - name: Exchange OIDC token and test scope
         run: |
           ID_TOKEN=$(curl -s -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=api.mergify.com" | jq -r .value)
+           "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.mergify.com" | jq -r .value)
           echo "id token length: ${#ID_TOKEN}"
           RESP=$(curl -s -X POST -H "Content-Type: application/json" \
             -d "{\"id_token\":\"$ID_TOKEN\"}" https://api.mergify.com/v1/ci/oidc/exchange)
